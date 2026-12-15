@@ -70,4 +70,15 @@ pio run -t upload
 
 ## 🍓 Como Rodar no Raspberry Pi 4 (com acesso pelo celular + voz!)
 
-Veja o guia completo passo a passo em [`raspberry_pi/GUIA_RASPBERRY_PI.md`](raspberry_pi/GUIA_RASPBERRY_PI.md).
+No terminal do Raspberry Pi OS (64-bit), basta rodar:
+
+```bash
+git clone https://github.com/MarceloMaffeis/buddy-Maria.git
+cd buddy-Maria/raspberry_pi
+chmod +x instalar_pi.sh
+./instalar_pi.sh
+sudo reboot
+```
+
+Depois conecte o ESP32-S3 (porta `USB2`) na USB do Raspberry Pi e abra `http://IP_DO_PI:8765` no celular.  
+Veja todos os detalhes e dicas em [`raspberry_pi/GUIA_RASPBERRY_PI.md`](raspberry_pi/GUIA_RASPBERRY_PI.md).

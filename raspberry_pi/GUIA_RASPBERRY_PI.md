@@ -13,18 +13,12 @@ Este guia transforma o seu **Raspberry Pi 4** na "base inteligente" do Buddy —
 
 ## 🚀 Passo a passo no Raspberry Pi
 
-### 1. Copie esta pasta (`raspberry_pi`) para o Raspberry Pi
-Você pode copiar usando um pen drive ou via `scp` pelo PowerShell do Windows (trocando `usuario` e `IP_DO_PI` pelos do seu Raspberry Pi):
-
-```powershell
-scp -r "C:\Users\marce\.gemini\antigravity\scratch\buddy-maria-clara\raspberry_pi" usuario@IP_DO_PI:~/buddy
-```
-
-### 2. Rode o instalador automático no Raspberry Pi
+### 1. Baixe o projeto direto do GitHub e rode o instalador
 Abra o terminal no Raspberry Pi (ou via SSH) e execute:
 
 ```bash
-cd ~/buddy
+git clone https://github.com/MarceloMaffeis/buddy-Maria.git
+cd buddy-Maria/raspberry_pi
 chmod +x instalar_pi.sh
 ./instalar_pi.sh
 ```
@@ -35,12 +29,12 @@ O script faz tudo sozinho:
 - Instala o **Ollama** e baixa o modelo leve **`qwen2.5:1.5b`** (~1 GB, cabe certinho nos 4 GB de RAM!).
 - Configura o serviço `buddy-maria-clara` para **iniciar automaticamente toda vez que o Pi ligar na tomada**.
 
-### 3. Reinicie o Raspberry Pi uma vez
+### 2. Reinicie o Raspberry Pi uma vez
 ```bash
 sudo reboot
 ```
 
-### 4. Abra no celular ou tablet! 📱
+### 3. Abra no celular ou tablet! 📱
 Depois que o Raspberry Pi ligar (com o ESP32-S3 conectado na USB):
 1. Descubra o IP do Pi (ex.: `192.168.1.50` — ou tente `http://raspberrypi.local:8765`).
 2. Abra no navegador do celular: **`http://IP_DO_PI:8765`**
