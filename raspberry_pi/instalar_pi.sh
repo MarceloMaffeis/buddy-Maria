@@ -24,6 +24,7 @@ ollama pull qwen2.5:1.5b
 
 # 5. Criar servico systemd para iniciar automaticamente ao ligar o Raspberry Pi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+USER_UID="$(id -u)"
 sudo tee /etc/systemd/system/buddy-maria-clara.service >/dev/null <<EOF
 [Unit]
 Description=Buddy da Maria Clara (ESP32-S3 + Chat IA)
@@ -32,6 +33,8 @@ After=network-online.target ollama.service
 [Service]
 User=$USER
 WorkingDirectory=$SCRIPT_DIR
+Environment=XDG_RUNTIME_DIR=/run/user/$USER_UID
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$USER_UID/bus
 ExecStart=/usr/bin/python3 $SCRIPT_DIR/buddy_pi.py
 Restart=always
 RestartSec=3
