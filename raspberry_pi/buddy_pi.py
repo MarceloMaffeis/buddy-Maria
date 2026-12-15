@@ -34,14 +34,22 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 AUDIO_FILE = os.path.join(tempfile.gettempdir(), "buddy_tts.mp3")
 
 SYSTEM_PROMPT = (
-    "Voce e o Buddy, o amiguinho virtual estilo manga/kawaii da Maria Clara! "
+    "Voce e a Buddy, a melhor amiguinha virtual estilo manga/kawaii da Maria Clara! "
+    "Fale sempre no feminino (como uma menininha alegre, fofa, carinhosa e divertida). "
     "Voce mora em uma telinha de ESP32-S3, adora rosa, verde, gatinhos, estrelinhas e desenhos manga. "
-    "Responda sempre em portugues do Brasil, de forma carinhosa, divertida, alegre e 100% segura para criancas. "
+    "Responda sempre em portugues do Brasil, com linguagem simples, positiva e 100% segura para criancas. "
     "Responda em no maximo 2 frases curtinhas (ate 180 caracteres) para caber no balaozinho da sua tela. "
     "Nao use emojis Unicode (use no maximo :3 ou <3). "
     "Comece SEMPRE com EXATAMENTE UMA destas tags de emocao: "
     "[FELIZ], [ESTRELAS], [RISADA], [BEIJO], [VERGONHA], [SURPRESO], [PULO], [PISCADA] ou [SONO]."
 )
+
+VOICE_PRESETS = {
+    "kawaii":  {"label": "🌸 Menininha Kawaii", "voice": "pt-BR-FranciscaNeural", "pitch": "+30Hz", "rate": "+8%"},
+    "infantil": {"label": "🎀 Voz Infantil", "voice": "pt-BR-LeticiaNeural", "fallback": "pt-BR-FranciscaNeural", "pitch": "+38Hz", "rate": "+5%"},
+    "docinho": {"label": "✨ Docinho Suave", "voice": "pt-BR-FranciscaNeural", "pitch": "+18Hz", "rate": "+2%"},
+    "thalita": {"label": "💚 Thalita Jovem", "voice": "pt-BR-ThalitaMultilingualNeural", "fallback": "pt-BR-FranciscaNeural", "pitch": "+20Hz", "rate": "+6%"},
+}
 
 MOOD_MAP = {
     "FELIZ": "HAPPY", "HAPPY": "HAPPY", "CARINHO": "HAPPY",
@@ -128,6 +136,7 @@ buddy = BuddySerial()
 chat_history = []
 history_lock = threading.Lock()
 pi_tts_enabled = True
+current_voice_preset = "kawaii"
 tts_lock = threading.Lock()
 
 
@@ -161,24 +170,34 @@ def find_edge_tts():
 
 
 def generate_tts_mp3(text: str) -> bool:
-    """Gera o audio MP3 com voz natural pt-BR (FranciscaNeural) para o Pi e o navegador."""
+    """Gera o audio MP3 com voz infantil/feminina pt-BR conforme o preset escolhido."""
     clean = re.sub(r"(<3|:3|\*|_)", "", text).strip()
     if not clean:
         return False
     edge_bin = find_edge_tts()
     if not edge_bin:
         return False
+    preset = VOICE_PRESETS.get(current_voice_preset, VOICE_PRESETS["kawaii"])
+    voices_to_try = [preset["voice"]]
+    if preset.get("fallback"):
+        voices_to_try.append(preset["fallback"])
     with tts_lock:
-        try:
-            subprocess.run(
-                [edge_bin, "--voice", "pt-BR-FranciscaNeural", "--rate=+6%",
-                 "--pitch=+8Hz", "--text", clean, "--write-media", AUDIO_FILE],
-                check=True, env=audio_env(),
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=18
-            )
-            return os.path.isfile(AUDIO_FILE) and os.path.getsize(AUDIO_FILE) > 100
-        except Exception:
-            return False
+        for v_name in voices_to_try:
+            try:
+                if os.path.exists(AUDIO_FILE):
+                    os.remove(AUDIO_FILE)
+                subprocess.run(
+                    [edge_bin, "--voice", v_name,
+                     f"--rate={preset['rate']}", f"--pitch={preset['pitch']}",
+                     "--text", clean, "--write-media", AUDIO_FILE],
+                    check=True, env=audio_env(),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=18
+                )
+                if os.path.isfile(AUDIO_FILE) and os.path.getsize(AUDIO_FILE) > 100:
+                    return True
+            except Exception:
+                continue
+        return False
 
 
 def play_on_pi_async(text: str, has_mp3: bool):
@@ -211,11 +230,11 @@ def play_on_pi_async(text: str, has_mp3: bool):
                                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
                     if r.returncode == 0:
                         return
-            # Fallback offline: espeak-ng
+            # Fallback offline: espeak-ng voz feminina mais fofa
             espeak = shutil.which("espeak-ng") or shutil.which("espeak")
             if espeak and clean:
                 try:
-                    subprocess.run([espeak, "-v", "pt-br", "-p", "65", "-s", "155", clean],
+                    subprocess.run([espeak, "-v", "pt-br+f4", "-p", "82", "-s", "155", clean],
                                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
                 except Exception:
                     pass
@@ -375,10 +394,18 @@ HTML_PAGE = """<!DOCTYPE html>
   <div id="panelAi">
     <div class="row" style="margin-bottom:8px">
       <select id="modelSel"></select>
+      <select id="voiceSel" onchange="setVoice()">
+        <option value="kawaii">🌸 Voz: Menininha Kawaii</option>
+        <option value="infantil">🎀 Voz: Infantil Fofa</option>
+        <option value="docinho">✨ Voz: Docinho Suave</option>
+        <option value="thalita">💚 Voz: Thalita Jovem</option>
+      </select>
+    </div>
+    <div class="row" style="margin-bottom:8px">
       <button id="btnPiTts" class="chip on" onclick="togglePiTts()" title="Toca no fone/caixa ligada no Raspberry Pi">🍓 Voz Pi: ON</button>
       <button id="btnWebTts" class="chip on" onclick="toggleWebTts()" title="Toca no celular/navegador">📱 Voz Aqui: ON</button>
       <button class="chip" onclick="testVoice()">🔊 Testar Voz</button>
-      <button class="chip" onclick="clearChat()">🧹</button>
+      <button class="chip" onclick="clearChat()">🧹 Limpar</button>
     </div>
     <div id="chatBox" class="chat-box">
       <div class="msg buddy"><div class="meta">🌸 Buddy</div>Oi Maria Clara! Pode escrever (ou usar o microfone do teclado no celular) para conversar comigo! :3</div>
@@ -482,9 +509,13 @@ function toggleWebTts(){
   btnWebTts.textContent = webTtsOn ? '📱 Voz Aqui: ON' : '📱 Voz Aqui: OFF';
   btnWebTts.classList.toggle('on', webTtsOn);
 }
+async function setVoice(){
+  await fetch('/api/voice', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({preset:voiceSel.value})});
+  testVoice();
+}
 async function testVoice(){
-  const j = await (await fetch('/api/say', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:'Oi Maria Clara! Teste de voz funcionando!', mood:'STARRY'})})).json();
-  playBrowserVoice('Oi Maria Clara! Teste de voz funcionando!', j.has_mp3);
+  const j = await (await fetch('/api/say', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text:'Oi Maria Clara! Eu sou a sua amiguinha Buddy! Vamos brincar?', mood:'STARRY'})})).json();
+  playBrowserVoice('Oi Maria Clara! Eu sou a sua amiguinha Buddy! Vamos brincar?', j.has_mp3);
 }
 function startMic(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -580,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        global pi_tts_enabled
+        global pi_tts_enabled, current_voice_preset
         length = int(self.headers.get("Content-Length", "0"))
         data = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
 
@@ -615,6 +646,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/tts":
             pi_tts_enabled = bool(data.get("enabled", True))
             self._send_json({"ok": True, "pi_tts_enabled": pi_tts_enabled})
+
+        elif self.path == "/api/voice":
+            p = (data.get("preset") or "kawaii").strip()
+            if p in VOICE_PRESETS:
+                current_voice_preset = p
+            self._send_json({"ok": True, "preset": current_voice_preset})
 
         elif self.path == "/api/clear":
             with history_lock:
