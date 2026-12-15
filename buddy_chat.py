@@ -1,12 +1,17 @@
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import serial
 import serial.tools.list_ports
 
@@ -14,6 +19,7 @@ HOST = "127.0.0.1"
 PORT = 8765
 OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "llama3:latest"
+AUDIO_FILE = os.path.join(tempfile.gettempdir(), "buddy_pc_tts.mp3")
 
 SYSTEM_PROMPT = (
     "Voce e a Buddy, a melhor amiguinha virtual estilo manga/kawaii da Maria Clara! "
@@ -27,26 +33,23 @@ SYSTEM_PROMPT = (
     "Exemplo: [ESTRELAS] Oi Maria Clara! Que legal conversar com voce hoje!"
 )
 
+VOICE_PRESETS = {
+    "kawaii":   {"voice": "pt-BR-FranciscaNeural", "pitch": "+30Hz", "rate": "+8%"},
+    "infantil": {"voice": "pt-BR-LeticiaNeural", "fallback": "pt-BR-FranciscaNeural", "pitch": "+38Hz", "rate": "+5%"},
+    "docinho":  {"voice": "pt-BR-FranciscaNeural", "pitch": "+18Hz", "rate": "+2%"},
+    "thalita":  {"voice": "pt-BR-ThalitaMultilingualNeural", "fallback": "pt-BR-FranciscaNeural", "pitch": "+20Hz", "rate": "+6%"},
+}
+
 MOOD_MAP = {
-    "FELIZ": "HAPPY",
-    "HAPPY": "HAPPY",
-    "CARINHO": "HAPPY",
-    "ESTRELAS": "STARRY",
-    "STARRY": "STARRY",
-    "RISADA": "GIGGLE",
-    "GIGGLE": "GIGGLE",
-    "BEIJO": "KISS",
-    "KISS": "KISS",
-    "VERGONHA": "SHY",
-    "SHY": "SHY",
-    "SURPRESO": "SURPRISED",
-    "SURPRISED": "SURPRISED",
-    "PULO": "JUMP",
-    "JUMP": "JUMP",
-    "PISCADA": "WINK",
-    "WINK": "WINK",
-    "SONO": "SLEEP",
-    "SLEEP": "SLEEP",
+    "FELIZ": "HAPPY", "HAPPY": "HAPPY", "CARINHO": "HAPPY",
+    "ESTRELAS": "STARRY", "STARRY": "STARRY",
+    "RISADA": "GIGGLE", "GIGGLE": "GIGGLE",
+    "BEIJO": "KISS", "KISS": "KISS",
+    "VERGONHA": "SHY", "SHY": "SHY",
+    "SURPRESO": "SURPRISED", "SURPRISED": "SURPRISED",
+    "PULO": "JUMP", "JUMP": "JUMP",
+    "PISCADA": "WINK", "WINK": "WINK",
+    "SONO": "SLEEP", "SLEEP": "SLEEP",
 }
 
 
@@ -119,6 +122,42 @@ class BuddySerial:
 buddy = BuddySerial()
 chat_history = []
 history_lock = threading.Lock()
+current_voice_preset = "kawaii"
+tts_lock = threading.Lock()
+
+
+def generate_tts_mp3(text: str) -> bool:
+    """Gera o audio MP3 com voz infantil/feminina pt-BR via edge-tts."""
+    clean = re.sub(r"(<3|:3|\*|_)", "", text).strip()
+    if not clean:
+        return False
+    preset = VOICE_PRESETS.get(current_voice_preset, VOICE_PRESETS["kawaii"])
+    voices_to_try = [preset["voice"]]
+    if preset.get("fallback"):
+        voices_to_try.append(preset["fallback"])
+
+    with tts_lock:
+        for v_name in voices_to_try:
+            try:
+                if os.path.exists(AUDIO_FILE):
+                    os.remove(AUDIO_FILE)
+                subprocess.run(
+                    [sys.executable, "-m", "edge_tts",
+                     "--voice", v_name,
+                     f"--rate={preset['rate']}",
+                     f"--pitch={preset['pitch']}",
+                     "--text", clean,
+                     "--write-media", AUDIO_FILE],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=20,
+                )
+                if os.path.isfile(AUDIO_FILE) and os.path.getsize(AUDIO_FILE) > 100:
+                    return True
+            except Exception:
+                continue
+        return False
 
 
 def list_ollama_models():
@@ -127,7 +166,6 @@ def list_ollama_models():
         with urllib.request.urlopen(req, timeout=3) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             models = [m["name"] for m in data.get("models", [])]
-            # Put faster llama3 first by default so Maria Clara gets snappy replies
             models.sort(key=lambda n: (0 if "llama3" in n else 1, n))
             return models, True
     except Exception:
@@ -165,8 +203,7 @@ def ask_ollama(user_text: str, model: str):
     mood_key = "HAPPY"
     m = re.match(r"^\s*\[([A-Za-z]+)\]\s*(.*)$", raw, flags=re.S)
     if m:
-        tag = m.group(1).upper()
-        mood_key = MOOD_MAP.get(tag, "HAPPY")
+        mood_key = MOOD_MAP.get(m.group(1).upper(), "HAPPY")
         reply_text = m.group(2).strip()
     else:
         reply_text = raw
@@ -191,16 +228,11 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Buddy da Maria Clara - Chat IA</title>
+<title>Buddy da Maria Clara - Chat IA com Voz (PC)</title>
 <style>
   :root {
-    --bg: #140f1d;
-    --card: #1f172d;
-    --pink: #ff6eb9;
-    --mint: #55f5aa;
-    --gold: #ffd746;
-    --text: #fff7fc;
-    --muted: #b9a7cf;
+    --bg: #140f1d; --card: #1f172d; --pink: #ff6eb9;
+    --mint: #55f5aa; --gold: #ffd746; --text: #fff7fc; --muted: #b9a7cf;
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
   body {
@@ -208,7 +240,7 @@ HTML_PAGE = """<!DOCTYPE html>
     color: var(--text); min-height: 100vh; display: flex; justify-content: center; padding: 18px;
   }
   .app {
-    width: 100%; max-width: 720px; background: var(--card);
+    width: 100%; max-width: 740px; background: var(--card);
     border: 2px solid #3c2957; border-radius: 24px; padding: 20px;
     box-shadow: 0 20px 50px rgba(0,0,0,0.45); display: flex; flex-direction: column; gap: 14px;
   }
@@ -219,31 +251,28 @@ HTML_PAGE = """<!DOCTYPE html>
   .badge { padding: 5px 10px; border-radius: 999px; background: #2c2140; border: 1px solid #4a3769; }
   .badge.ok { border-color: var(--mint); color: var(--mint); }
   .badge.warn { border-color: var(--gold); color: var(--gold); }
-
   .tabs { display: flex; gap: 8px; }
   .tab {
     flex: 1; padding: 10px; border-radius: 14px; border: 2px solid #3c2957;
-    background: #261c38; color: var(--muted); font-weight: 700; cursor: pointer; transition: .15s;
+    background: #261c38; color: var(--muted); font-weight: 700; cursor: pointer;
   }
   .tab.active { border-color: var(--pink); color: var(--text); background: #381d45; }
-
   .chat-box {
-    height: 310px; overflow-y: auto; background: #120d1a; border-radius: 16px;
+    height: 290px; overflow-y: auto; background: #120d1a; border-radius: 16px;
     padding: 14px; border: 1px solid #33224a; display: flex; flex-direction: column; gap: 10px;
   }
   .msg { max-width: 82%; padding: 10px 14px; border-radius: 16px; line-height: 1.4; font-size: 0.96rem; }
   .msg.user { align-self: flex-end; background: #3c1f4d; border: 1px solid var(--pink); }
   .msg.buddy { align-self: flex-start; background: #17332a; border: 1px solid var(--mint); }
   .msg .meta { font-size: 0.72rem; color: var(--muted); margin-bottom: 3px; font-weight: 700; }
-
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   input[type=text], select {
-    flex: 1; padding: 12px 14px; border-radius: 14px; border: 2px solid #3c2957;
-    background: #140f1d; color: var(--text); font-size: 0.98rem; outline: none;
+    flex: 1; min-width: 150px; padding: 11px 14px; border-radius: 14px; border: 2px solid #3c2957;
+    background: #140f1d; color: var(--text); font-size: 0.96rem; outline: none;
   }
   input[type=text]:focus, select:focus { border-color: var(--mint); }
   button.primary {
-    padding: 12px 20px; border-radius: 14px; border: none; font-weight: 800;
+    padding: 11px 18px; border-radius: 14px; border: none; font-weight: 800;
     background: linear-gradient(135deg, var(--pink), #ff4d9e); color: #1a0c18; cursor: pointer;
   }
   button.primary:disabled { opacity: 0.5; cursor: wait; }
@@ -251,7 +280,7 @@ HTML_PAGE = """<!DOCTYPE html>
     padding: 7px 12px; border-radius: 12px; border: 1px solid #493469;
     background: #271d38; color: var(--text); cursor: pointer; font-size: 0.84rem; font-weight: 600;
   }
-  button.chip:hover { border-color: var(--mint); color: var(--mint); }
+  button.chip.on, button.chip:hover { border-color: var(--mint); color: var(--mint); }
   .controls {
     background: #171124; border: 1px solid #33224a; border-radius: 16px; padding: 12px;
     display: flex; flex-direction: column; gap: 8px;
@@ -272,29 +301,40 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <div class="tabs">
     <button id="tAi" class="tab active" onclick="setTab('ai')">✨ Conversar com IA (Ollama)</button>
-    <button id="tDad" class="tab" onclick="setTab('dad')">💌 Recadinho Mágico (Direto na Tela)</button>
+    <button id="tDad" class="tab" onclick="setTab('dad')">💌 Recadinho Mágico</button>
   </div>
 
   <div id="panelAi">
+    <div class="row" style="margin-bottom:8px">
+      <select id="modelSel"></select>
+      <select id="voiceSel" onchange="setVoice()">
+        <option value="kawaii">🌸 Voz: Menininha Kawaii</option>
+        <option value="infantil">🎀 Voz: Infantil Fofa</option>
+        <option value="docinho">✨ Voz: Docinho Suave</option>
+        <option value="thalita">💚 Voz: Thalita Jovem</option>
+      </select>
+    </div>
     <div class="row" style="margin-bottom:10px">
-      <select id="modelSel" style="max-width:240px"></select>
+      <button id="btnVoice" class="chip on" onclick="toggleVoice()">🔊 Voz: ON</button>
+      <button class="chip" onclick="testVoice()">🎵 Testar Voz</button>
       <button class="chip" onclick="clearChat()">🧹 Nova conversa</button>
     </div>
     <div id="chatBox" class="chat-box">
       <div class="msg buddy">
         <div class="meta">🌸 Buddy</div>
-        Oi Maria Clara! Escreve aqui embaixo para conversar comigo — eu vou responder na minha telinha! :3
+        Oi Maria Clara! Pode escrever ou clicar no microfone 🎤 para falar comigo — eu respondo com voz e na minha telinha! :3
       </div>
     </div>
     <div class="row" style="margin-top:10px">
-      <input id="aiInput" type="text" placeholder="Escreva para o Buddy... (ex: Oi Buddy! Me conta uma curiosidade de gatinho)" onkeydown="if(event.key==='Enter') sendAi()" />
+      <button id="btnMic" class="chip" onclick="startMic()" title="Falar no microfone do PC / Fone Bluetooth">🎤 Falar</button>
+      <input id="aiInput" type="text" placeholder="Escreva ou clique em 🎤 Falar..." onkeydown="if(event.key==='Enter') sendAi()" />
       <button id="btnAi" class="primary" onclick="sendAi()">Enviar ✨</button>
     </div>
   </div>
 
   <div id="panelDad" class="hidden">
     <div class="controls" style="gap:12px">
-      <label>Escolha a carinha do Buddy:</label>
+      <label>Escolha a carinha da Buddy:</label>
       <select id="dadMood">
         <option value="HAPPY">💖 Feliz / Carinho (^ ^)</option>
         <option value="STARRY">⭐ Olhos de Estrela (★ ★)</option>
@@ -302,13 +342,13 @@ HTML_PAGE = """<!DOCTYPE html>
         <option value="GIGGLE">😂 Risadinha (&gt; &lt;)</option>
         <option value="JUMP">🎉 Pulinho Uhuuu!</option>
         <option value="WINK">😉 Piscadinha Mangá</option>
-        <option value="SHY">😳 Envergonhado (&gt;///&lt;)</option>
-        <option value="SURPRISED">😮 Surpreso</option>
+        <option value="SHY">😳 Envergonhada (&gt;///&lt;)</option>
+        <option value="SURPRISED">😮 Surpresa</option>
         <option value="SLEEP">🌙 Boa noite / Soninho</option>
       </select>
-      <label>Escreva o recadinho que vai aparecer no balãozinho da tela 2.8":</label>
+      <label>Recadinho que vai aparecer na tela 2.8" (e falar no fone/caixa):</label>
       <div class="row">
-        <input id="dadInput" type="text" placeholder="Ex: Maria Clara, o papai te ama muito! Hora do lanche!" onkeydown="if(event.key==='Enter') sendDirect()" />
+        <input id="dadInput" type="text" placeholder="Ex: Maria Clara, o papai te ama muito!" onkeydown="if(event.key==='Enter') sendDirect()" />
         <button class="primary" onclick="sendDirect()">Mostrar na Tela 💌</button>
       </div>
     </div>
@@ -317,107 +357,164 @@ HTML_PAGE = """<!DOCTYPE html>
   <div class="controls">
     <label>🎨 Atalhos rápidos na telinha:</label>
     <div class="row">
-      <button class="chip" onclick="sendTheme(0)">🌸 Rosa</button>
-      <button class="chip" onclick="sendTheme(1)">💚 Verde</button>
-      <button class="chip" onclick="sendTheme(2)">🩵 Ciano</button>
-      <button class="chip" onclick="sendTheme(3)">💜 Lilás</button>
-      <button class="chip" onclick="sendTheme(4)">⭐ Sol</button>
-      <span style="width:8px"></span>
-      <button class="chip" onclick="sendAcc(1)">🐱 Gatinho</button>
-      <button class="chip" onclick="sendAcc(2)">🎀 Lacinho</button>
-      <button class="chip" onclick="sendAcc(3)">👑 Coroinha</button>
-      <button class="chip" onclick="sendAcc(4)">🐰 Coelhinho</button>
-      <button class="chip" onclick="sendAcc(5)">⭐ Óculos</button>
-      <button class="chip" onclick="sendAcc(6)">🌸 Sakura</button>
-      <button class="chip" onclick="sendAcc(0)">✨ Clássico</button>
+      <button class="chip" onclick="sendCmd('THEME:0')">🌸 Rosa</button>
+      <button class="chip" onclick="sendCmd('THEME:1')">💚 Verde</button>
+      <button class="chip" onclick="sendCmd('THEME:2')">🩵 Ciano</button>
+      <button class="chip" onclick="sendCmd('THEME:3')">💜 Lilás</button>
+      <button class="chip" onclick="sendCmd('THEME:4')">⭐ Sol</button>
+      <button class="chip" onclick="sendCmd('ACC:1')">🐱 Gatinho</button>
+      <button class="chip" onclick="sendCmd('ACC:2')">🎀 Lacinho</button>
+      <button class="chip" onclick="sendCmd('ACC:3')">👑 Coroinha</button>
+      <button class="chip" onclick="sendCmd('ACC:4')">🐰 Coelhinho</button>
+      <button class="chip" onclick="sendCmd('ACC:5')">⭐ Óculos</button>
+      <button class="chip" onclick="sendCmd('ACC:6')">🌸 Sakura</button>
+      <button class="chip" onclick="sendCmd('ACC:0')">✨ Clássico</button>
     </div>
   </div>
 </div>
+<audio id="buddyAudio" preload="none"></audio>
 
 <script>
+let voiceOn = true;
+
 function setTab(t) {
-  document.getElementById('tAi').classList.toggle('active', t === 'ai');
-  document.getElementById('tDad').classList.toggle('active', t === 'dad');
-  document.getElementById('panelAi').classList.toggle('hidden', t !== 'ai');
-  document.getElementById('panelDad').classList.toggle('hidden', t !== 'dad');
+  tAi.classList.toggle('active', t === 'ai');
+  tDad.classList.toggle('active', t === 'dad');
+  panelAi.classList.toggle('hidden', t !== 'ai');
+  panelDad.classList.toggle('hidden', t !== 'dad');
 }
 
 function addMsg(who, meta, text) {
-  const box = document.getElementById('chatBox');
   const d = document.createElement('div');
   d.className = 'msg ' + who;
   d.innerHTML = '<div class="meta">' + meta + '</div>' + text.replace(/</g,'&lt;');
-  box.appendChild(d);
-  box.scrollTop = box.scrollHeight;
+  chatBox.appendChild(d);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function playVoice(text, hasMp3) {
+  if (!voiceOn) return;
+  if (hasMp3) {
+    const a = document.getElementById('buddyAudio');
+    a.src = '/api/audio.mp3?t=' + Date.now();
+    a.play().catch(() => fallbackSpeech(text));
+  } else {
+    fallbackSpeech(text);
+  }
+}
+
+function fallbackSpeech(text) {
+  if (!('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/<3|:3/g, ''));
+    u.lang = 'pt-BR'; u.pitch = 1.3; u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  } catch (e) {}
+}
+
+function toggleVoice() {
+  voiceOn = !voiceOn;
+  btnVoice.textContent = voiceOn ? '🔊 Voz: ON' : '🔇 Voz: OFF';
+  btnVoice.classList.toggle('on', voiceOn);
+}
+
+async function setVoice() {
+  await fetch('/api/voice', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({preset: voiceSel.value})
+  });
+  testVoice();
+}
+
+async function testVoice() {
+  const txt = 'Oi Maria Clara! Eu sou a sua amiguinha Buddy! Vamos brincar?';
+  const r = await fetch('/api/say', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text: txt, mood: 'STARRY'})
+  });
+  const j = await r.json();
+  playVoice(txt, j.has_mp3);
+}
+
+function startMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert('Use o navegador Chrome ou Edge para falar no microfone!'); return; }
+  const rec = new SR();
+  rec.lang = 'pt-BR';
+  btnMic.textContent = '🔴 Ouvindo...';
+  rec.onresult = (e) => {
+    aiInput.value = e.results[0][0].transcript;
+    btnMic.textContent = '🎤 Falar';
+    sendAi();
+  };
+  rec.onerror = () => { btnMic.textContent = '🎤 Falar'; };
+  rec.onend = () => { btnMic.textContent = '🎤 Falar'; };
+  rec.start();
 }
 
 async function refreshStatus() {
   try {
-    const r = await fetch('/api/status');
-    const j = await r.json();
-    const bs = document.getElementById('bSerial');
-    bs.textContent = j.serial_ok ? ('ESP32: ' + j.port + ' OK') : 'ESP32: desconectado';
-    bs.className = 'badge ' + (j.serial_ok ? 'ok' : 'warn');
-    const bo = document.getElementById('bOllama');
-    bo.textContent = j.ollama_ok ? 'Ollama: online' : 'Ollama: offline';
-    bo.className = 'badge ' + (j.ollama_ok ? 'ok' : 'warn');
-    const sel = document.getElementById('modelSel');
-    if (sel.options.length === 0 && j.models) {
+    const j = await (await fetch('/api/status')).json();
+    bSerial.textContent = j.serial_ok ? ('ESP32: ' + j.port + ' OK') : 'ESP32: desconectado';
+    bSerial.className = 'badge ' + (j.serial_ok ? 'ok' : 'warn');
+    bOllama.textContent = j.ollama_ok ? 'Ollama: online' : 'Ollama: offline';
+    bOllama.className = 'badge ' + (j.ollama_ok ? 'ok' : 'warn');
+    if (modelSel.options.length === 0 && j.models) {
       j.models.forEach(m => {
         const o = document.createElement('option');
         o.value = m; o.textContent = 'IA: ' + m;
-        sel.appendChild(o);
+        modelSel.appendChild(o);
       });
     }
   } catch (e) {}
 }
 
 async function sendAi() {
-  const inp = document.getElementById('aiInput');
-  const btn = document.getElementById('btnAi');
-  const text = inp.value.trim();
+  const text = aiInput.value.trim();
   if (!text) return;
-  inp.value = '';
-  btn.disabled = true;
+  aiInput.value = '';
+  btnAi.disabled = true;
   addMsg('user', '💖 Maria Clara', text);
   try {
     const r = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, model: document.getElementById('modelSel').value})
+      body: JSON.stringify({text, model: modelSel.value})
     });
     const j = await r.json();
     if (j.error) addMsg('buddy', '⚠️ Aviso', j.error);
-    else addMsg('buddy', '🌸 Buddy [' + j.mood + ']', j.reply);
+    else {
+      addMsg('buddy', '🌸 Buddy [' + j.mood + ']', j.reply);
+      playVoice(j.reply, j.has_mp3);
+    }
   } catch (e) {
     addMsg('buddy', '⚠️ Erro', 'Nao consegui falar com o servidor local.');
   }
-  btn.disabled = false;
-  inp.focus();
+  btnAi.disabled = false;
+  aiInput.focus();
 }
 
 async function sendDirect() {
-  const inp = document.getElementById('dadInput');
-  const text = inp.value.trim();
+  const text = dadInput.value.trim();
   if (!text) return;
-  const mood = document.getElementById('dadMood').value;
-  await fetch('/api/say', {
+  const r = await fetch('/api/say', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({text, mood})
+    body: JSON.stringify({text, mood: dadMood.value})
   });
-  inp.value = '';
+  const j = await r.json();
+  playVoice(text, j.has_mp3);
+  dadInput.value = '';
 }
 
-async function sendTheme(i) {
-  await fetch('/api/cmd', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({cmd:'THEME:' + i})});
+async function sendCmd(cmd) {
+  await fetch('/api/cmd', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({cmd})});
 }
-async function sendAcc(i) {
-  await fetch('/api/cmd', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({cmd:'ACC:' + i})});
-}
+
 async function clearChat() {
   await fetch('/api/clear', {method:'POST'});
-  document.getElementById('chatBox').innerHTML = '<div class="msg buddy"><div class="meta">🌸 Buddy</div>Conversa limpinha! Sobre o que vamos falar agora? :3</div>';
+  chatBox.innerHTML = '<div class="msg buddy"><div class="meta">🌸 Buddy</div>Conversa limpinha! Sobre o que vamos falar agora? :3</div>';
 }
 
 refreshStatus();
@@ -448,6 +545,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
+        elif self.path.startswith("/api/audio.mp3"):
+            if os.path.isfile(AUDIO_FILE):
+                with open(AUDIO_FILE, "rb") as f:
+                    raw = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            else:
+                self.send_error(404)
         elif self.path == "/api/status":
             models, ollama_ok = list_ollama_models()
             ping = buddy.send_cmd("PING")
@@ -463,6 +572,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        global current_voice_preset
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
         data = json.loads(body) if body else {}
@@ -476,7 +586,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 mood_key, reply = ask_ollama(text, model)
                 ack = buddy.send_cmd(f"SAY:{mood_key}|{reply}")
-                self._send_json({"mood": mood_key, "reply": reply, "ack": ack})
+                has_mp3 = generate_tts_mp3(reply)
+                self._send_json({"mood": mood_key, "reply": reply, "ack": ack, "has_mp3": has_mp3})
             except Exception as exc:
                 buddy.send_cmd("SAY:SURPRISED|Ops! Nao consegui falar com o Ollama agora.")
                 self._send_json({"error": f"Erro ao consultar Ollama: {exc}"}, 500)
@@ -485,7 +596,14 @@ class Handler(BaseHTTPRequestHandler):
             text = (data.get("text") or "").strip()
             mood_key = (data.get("mood") or "HAPPY").upper()
             ack = buddy.send_cmd(f"SAY:{mood_key}|{text}")
-            self._send_json({"ok": True, "ack": ack})
+            has_mp3 = generate_tts_mp3(text)
+            self._send_json({"ok": True, "ack": ack, "has_mp3": has_mp3})
+
+        elif self.path == "/api/voice":
+            p = (data.get("preset") or "kawaii").strip()
+            if p in VOICE_PRESETS:
+                current_voice_preset = p
+            self._send_json({"ok": True, "preset": current_voice_preset})
 
         elif self.path == "/api/cmd":
             cmd = (data.get("cmd") or "").strip()
@@ -502,9 +620,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"=== Chat IA do Buddy da Maria Clara ===")
+    print("=== Chat IA com Voz da Buddy da Maria Clara (PC) ===")
     print(f"Abra no navegador: http://{HOST}:{PORT}")
-    print("Mantenha esta janela aberta enquanto conversa com o Buddy.")
+    print("Mantenha esta janela aberta enquanto conversa com a Buddy.")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     if "--open" in sys.argv:
         threading.Timer(0.5, lambda: webbrowser.open(f"http://{HOST}:{PORT}")).start()
