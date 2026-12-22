@@ -528,10 +528,11 @@ HTML_PAGE = """<!DOCTYPE html>
         <button class="game-btn" style="border-color:#32ff82" onclick="launchGame('SNAKE')">🐍 Snake</button>
         <button class="game-btn" style="border-color:#ffe028" onclick="launchGame('PAC')">👻 Pac-Neon</button>
         <button class="game-btn" style="border-color:#eb32ff" onclick="launchGame('GENIUS')">🎵 Genius</button>
-        <button class="game-btn" style="border-color:#ffd746" onclick="launchGame('STARS')">⭐ Estrelas</button>
+        <button class="game-btn" style="border-color:#55f5aa" onclick="launchGame('RPG')">⚔️ RPG Aventura</button>
         <button class="game-btn" style="border-color:#f8f2e0" onclick="launchGame('CHESS')">♟️ Xadrez</button>
         <button class="game-btn" style="border-color:#ff3750" onclick="launchGame('CHECKERS')">🔴 Dama</button>
-        <button class="game-btn" style="border-color:#55f5aa" onclick="launchGame('VELHA')">⭕ Velha</button>
+        <button class="game-btn" style="border-color:#ffd746" onclick="launchGame('STARS')">⭐ Estrelas</button>
+        <button class="game-btn" style="border-color:#ff6eb9" onclick="launchGame('VELHA')">⭕ Velha</button>
         <button class="game-btn" style="border-color:#c87dff" onclick="launchGame('ORACLE')">🔮 Oráculo</button>
         <button class="game-btn" style="border-color:#2df0ff" onclick="launchGame('ABAJUR')">🌙 Abajur</button>
         <button class="game-btn" style="border-color:#ffc323" onclick="launchGame('RANKING')">🏆 Ranking</button>
@@ -719,7 +720,7 @@ const BGM_BASS = [
 ];
 
 function syncBgm() {
-  const shouldPlay = sfxOn && bgmOn && (gameState === 'SNAKE' || gameState === 'PAC' || gameState === 'STARS');
+  const shouldPlay = sfxOn && bgmOn && (gameState === 'SNAKE' || gameState === 'PAC' || gameState === 'STARS' || gameState === 'RPG');
   if (shouldPlay && !bgmTimer) {
     bgmTimer = setInterval(() => {
       if (!sfxOn || !bgmOn) return;
@@ -772,10 +773,11 @@ function updateStateUI(mode, score, meta) {
   const labels = {
     BUDDY: 'TELA: ROSTO DA BUDDY',
     CARE: 'TELA: CUIDADOS DA BUDDY',
-    MENU: 'TELA: MENU DE JOGOS (2x5)',
+    MENU: 'TELA: LISTA DE JOGOS (ROLAGEM)',
     SNAKE: 'JOGANDO: NEON SNAKE (TAM ' + meta + ')',
     PAC: 'JOGANDO: PAC-NEON (FASE ' + meta + ')',
     GENIUS: 'JOGANDO: GENIUS (NIVEL ' + meta + ')',
+    RPG: 'REINO DA BUDDY — RPG (Nv.' + score + ' | ' + meta + ' Ouro)',
     STARS: 'JOGANDO: ESTRELAS (VIDAS ' + meta + ')',
     CHESS: 'XADREZ MEDIEVAL (' + (meta === 1 ? '1P vs Buddy' : (meta === 2 ? '2 Jogadores' : 'Escolha Modo')) + ')',
     CHECKERS: 'DAMA BRASILEIRA (Brancas ' + score + ' x ' + meta + ' Vermelhas)',
@@ -787,7 +789,9 @@ function updateStateUI(mode, score, meta) {
     RANKING: 'HALL DA FAMA TOP 5',
   };
   arcMode.textContent = labels[gameState] || ('TELA: ' + gameState);
-  arcScore.textContent = (gameState === 'VELHA' || gameState === 'CHECKERS') ? (score + ' x ' + meta) : (gameState === 'CHESS' ? ('JOGADA #' + score) : ('PTS: ' + score));
+  arcScore.textContent = (gameState === 'VELHA' || gameState === 'CHECKERS') ? (score + ' x ' + meta)
+                       : (gameState === 'CHESS' ? ('JOGADA #' + score)
+                       : (gameState === 'RPG' ? ('Nv.' + score + ' · ' + meta + 'G') : ('PTS: ' + score)));
   iniBox.classList.toggle('hidden', gameState !== 'GAMEOVER');
   syncBgm();
 }

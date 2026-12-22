@@ -21,17 +21,18 @@ Amiguinha virtual estilo **Mangá / Kawaii** rodando a **~33 FPS sem piscar** (f
     4. ✨ **Tipo** (4 estilos de rostinho salvos na NVS: *Kawaii, Gatinha com bigodinhos, Estrela e Fofinha*)
     5. 🎀 **Acessório** (7 acessórios mangá)
     6. 🌙 **Sono / Acordar** (`Zzz` + luz noturna suave)
-  * 🎮 **`JOGOS`** — abre o **Menu 2×5 de Jogos e Atividades**:
+  * 🎮 **`JOGOS`** — abre a **Lista Vertical Rolável de Jogos e Atividades** (botões grandes um embaixo do outro, arraste com o dedo ou use `↑`/`↓` no teclado com barra de rolagem lateral):
   1. 🐍 **NEON SNAKE (Tela cheia):** Cobrinha interpolada com modo **Portal** ou **Parede**, Estrela Dourada bônus (+50) e power-ups (*2X Fever*, *Slow-Mo* e *Shrink*).
   2. 👻 **PAC-NEON (Tela cheia):** Labirinto 15×16 com túnel warp, 4 fantasmas com IA distinta, Power Pellets, combo de pontos, frutas bônus e múltiplas fases.
   3. 🎵 **GENIUS (Sequência Musical):** 4 quadrantes luminosos sincronizados com o **LED RGB (`GPIO 48`)**, **4 notas musicais reais**, velocidade progressiva, controle por toque ou teclas `1/2/3/4`/setas e recorde no Ranking.
-  4. ⭐ **Pegue as Estrelas (Arcade):** 3 vidas, estrelas/corações caindo, cestinha controlável por toque ou teclado (`←`/`→`) e recorde no Ranking.
+  4. ⚔️ **REINO DA BUDDY (RPG de Aventura 16-Bit):** Explore 4 mapas interligados (*Vila Mágica, Floresta Encantada, Caverna de Cristal e Castelo do Dragão*), enfrente batalhas por turnos (*Atacar, Magia, Poção, Fugir*) contra 5 monstros + Chefe Dragão Sombrio, suba de nível, abra 7 baús de tesouro, visite a Fonte de Cura e a Loja de Espadas/Armaduras, com **save automático na memória NVS**!
   5. ♟️ **Xadrez Medieval (1P vs IA ou 2 Jogadores):** Tabuleiro 8×8 de madeira, peças com silhueta medieval (Rei, Rainha, Bispo, Cavalo, Torre e Peão), todas as regras oficiais (roque, *en passant*, promoção com escolha de peça, xeque, xeque-mate e afogamento) e IA Alpha-Beta (Fácil/Médio) ou modo 2 Jogadores local.
   6. 🔴 **Jogo de Dama Brasileira (1P vs IA ou 2 Jogadores):** Tabuleiro 8×8 com captura obrigatória, capturas múltiplas em cadeia, captura para trás e Dama voadora coroada, com modo 1P (Fácil/Médio) ou 2 Jogadores local.
-  7. ⭕ **Jogo da Velha (`♥` vs `★`):** Placar de vitórias, toque ou cursor por teclado.
-  8. 🔮 **Cristal das Respostas Mágicas (Oráculo):** Consulte por toque ou `Enter`.
-  9. 🌙 **Abajur Céu Estrelado:** Estrelas cadentes + luz noturna RGB com 4 paletas.
-  10. 🏆 **Hall da Fama Top 5:** Ranking persistente na NVS com seletor de 3 iniciais para **Snake, Pac-Neon, Genius e Estrelas**.
+  7. ⭐ **Pegue as Estrelas (Arcade):** 3 vidas, estrelas/corações caindo, cestinha controlável por toque ou teclado (`←`/`→`) e recorde no Ranking.
+  8. ⭕ **Jogo da Velha (`♥` vs `★`):** Placar de vitórias, toque ou cursor por teclado.
+  9. 🔮 **Cristal das Respostas Mágicas (Oráculo):** Consulte por toque ou `Enter`.
+  10. 🌙 **Abajur Céu Estrelado:** Estrelas cadentes + luz noturna RGB com 4 paletas.
+  11. 🏆 **Hall da Fama Top 5:** Ranking persistente na NVS com seletor de 3 iniciais para **Snake, Pac-Neon, Genius e Estrelas**.
 * **Painel Web Unificado (PC, Raspberry Pi 4 e Celular):**
   * **Aba `✨ Chat IA`:** conversa com voz infantil/kawaii (`edge-tts`, 4 estilos), microfone e balão de fala na tela 2.8".
   * **Aba `💌 Recadinho`:** envia recados diretos com expressão escolhida e voz.
