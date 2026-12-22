@@ -53,6 +53,19 @@ enum Mood : uint8_t {
     MOOD_SHY,
     MOOD_DIZZY,
     MOOD_THINKING,
+    MOOD_BATH,
+};
+
+enum BuddyStyle : uint8_t {
+    STYLE_KAWAII = 0,
+    STYLE_GATINHA,
+    STYLE_ESTRELA,
+    STYLE_FOFINHA,
+    STYLE_COUNT,
+};
+
+static constexpr const char* STYLE_NAMES[] = {
+    "Kawaii", "Gatinha", "Estrela", "Fofinha"
 };
 
 enum Accessory : uint8_t {
@@ -85,6 +98,7 @@ static constexpr const char* FOOD_NAMES[] = {
 
 enum AppMode : uint8_t {
     MODE_BUDDY = 0,
+    MODE_CARE,
     MODE_MENU,
     MODE_SNAKE,
     MODE_PAC,
@@ -108,6 +122,7 @@ static unsigned long lastInteractionMs = 0;
 
 static uint8_t  themeIdx = 0;
 static uint8_t  accIdx = ACC_CAT_EARS;
+static uint8_t  buddyStyle = STYLE_KAWAII;
 static uint8_t  foodIdx = 0;
 static uint32_t lovePoints = 1;
 static uint32_t bestStarScore = 0;
@@ -122,8 +137,9 @@ static GeniusGame   geniusGame;
 static ChessGame    chessGame;
 static CheckersGame checkersGame;
 
-// 2x5 Menu selection (0..9)
+// 2x5 Games Menu selection (0..9) & 2x3 Care Menu selection (0..5)
 static int menuSel = 0;
+static int careSel = 0;
 
 // Game Over & 3-Letter Initials Picker
 static GameId   lastGame = GAME_SNAKE;
@@ -284,6 +300,7 @@ static void drawBgStarfield(GFXcanvas16& c, int y0 = 0, int h = SCREEN_H) {
 static const char* modeNameStr(AppMode m) {
     switch (m) {
         case MODE_BUDDY:    return "BUDDY";
+        case MODE_CARE:     return "CARE";
         case MODE_MENU:     return "MENU";
         case MODE_SNAKE:    return snakeGame.paused ? "PAUSE" : "SNAKE";
         case MODE_PAC:      return pacGame.paused ? "PAUSE" : "PAC";
@@ -597,45 +614,49 @@ static void drawBuddyTopBar(GFXcanvas16& c, unsigned long now) {
     if (fillW > 0) c.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, 2, barCol);
 }
 
-static void drawDockButton(GFXcanvas16& c, int idx, const char* label, uint16_t borderCol, bool highlighted) {
-    int bx = 4 + idx * 59;
-    int bw = 55;
-    int by = DOCK_Y + 3;
-    int bh = DOCK_H - 6;
+static void drawBigDockButton(GFXcanvas16& c, int slot, const char* label, uint8_t iconKind, uint16_t borderCol, bool highlighted) {
+    int bx = (slot == 0) ? 6 : 122;
+    int bw = 112;
+    int by = DOCK_Y + 4;
+    int bh = DOCK_H - 8;
 
     uint16_t bg = highlighted ? borderCol : C_BTN_BG;
     uint16_t fg = highlighted ? C_BLACK : C_WHITE;
 
-    c.fillRoundRect(bx, by, bw, bh, 10, bg);
-    c.drawRoundRect(bx, by, bw, bh, 10, borderCol);
-    c.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 9, borderCol);
+    c.fillRoundRect(bx, by, bw, bh, 12, bg);
+    c.drawRoundRect(bx, by, bw, bh, 12, borderCol);
+    c.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 11, borderCol);
 
-    int cx = bx + bw / 2;
-    int iy = by + 21;
+    int ix = bx + 18;
+    int iy = by + bh / 2;
 
-    if (idx == 0) {
-        c.fillCircle(cx - 4, iy - 2, 5, C_RED);
-        c.fillCircle(cx + 4, iy - 2, 5, C_RED);
-        c.fillTriangle(cx - 9, iy, cx + 9, iy, cx, iy + 11, C_RED);
-        c.fillTriangle(cx - 5, iy - 7, cx + 5, iy - 7, cx, iy - 12, C_MINT);
-        c.drawPixel(cx - 2, iy + 1, C_GOLD);
-        c.drawPixel(cx + 2, iy + 2, C_GOLD);
-    } else if (idx == 1) {
-        drawHeart(c, cx, iy, 8, THEMES[themeIdx].eyeMain);
-        c.fillCircle(cx - 3, iy - 3, 2, C_WHITE);
-    } else if (idx == 2) {
-        uint16_t sc = (appMode != MODE_BUDDY) ? C_MINT : C_GOLD;
-        drawSparkleStar(c, cx, iy, 10, sc);
-    } else if (idx == 3) {
-        uint16_t mc = (mood == MOOD_SLEEP) ? C_GOLD : C_CYAN;
-        c.fillCircle(cx, iy, 9, mc);
-        c.fillCircle(cx + 4, iy - 3, 7, bg);
+    if (iconKind == 0) {
+        // CUIDAR: cute glowing heart + water sparkle
+        drawHeart(c, ix, iy, 7, highlighted ? C_WHITE : C_PINK);
+        c.fillCircle(ix - 2, iy - 2, 2, C_WHITE);
+        c.drawCircle(ix + 8, iy - 7, 2, highlighted ? C_BLACK : C_CYAN);
+    } else if (iconKind == 1) {
+        // JOGOS: retro arcade gamepad icon
+        uint16_t padCol = highlighted ? C_BG_DARK : C_MINT;
+        c.fillRoundRect(ix - 10, iy - 6, 20, 12, 5, padCol);
+        c.fillRect(ix - 7, iy - 1, 5, 2, highlighted ? C_MINT : C_BG_DARK);
+        c.fillRect(ix - 5, iy - 3, 2, 6, highlighted ? C_MINT : C_BG_DARK);
+        c.fillCircle(ix + 4, iy - 2, 2, C_HOTPINK);
+        c.fillCircle(ix + 7, iy + 2, 2, C_GOLD);
+    } else {
+        // ROSTO: cute smiling Buddy icon
+        uint16_t fc = highlighted ? C_BG_DARK : THEMES[themeIdx].eyeMain;
+        c.fillCircle(ix, iy, 8, fc);
+        c.fillCircle(ix - 3, iy - 2, 2, highlighted ? C_WHITE : C_BG_DARK);
+        c.fillCircle(ix + 3, iy - 2, 2, highlighted ? C_WHITE : C_BG_DARK);
+        c.drawFastHLine(ix - 3, iy + 3, 7, highlighted ? C_WHITE : C_BG_DARK);
     }
 
-    c.setTextSize(1);
+    c.setTextSize(2);
     c.setTextColor(fg);
     int len = strlen(label);
-    c.setCursor(cx - (len * 6) / 2, by + bh - 14);
+    int tx = (len >= 6) ? (bx + 34) : (bx + 38);
+    c.setCursor(tx, iy - 7);
     c.print(label);
 }
 
@@ -643,17 +664,25 @@ static void drawBuddyDock(GFXcanvas16& c) {
     c.fillRect(0, DOCK_Y - 2, SCREEN_W, DOCK_H + 4, C_DOCKBG);
     c.drawFastHLine(0, DOCK_Y - 2, SCREEN_W, THEMES[themeIdx].eyeDark);
 
-    const Theme& th = THEMES[themeIdx];
-    drawDockButton(c, 0, "COMER", C_PINK, pressedBtn == 0);
-    drawDockButton(c, 1, th.name, th.eyeMain, pressedBtn == 1);
-    drawDockButton(c, 2, (appMode == MODE_BUDDY) ? "JOGOS" : "ROSTO", C_MINT, pressedBtn == 2);
-    drawDockButton(c, 3, (mood == MOOD_SLEEP) ? "ACORD" : "SONO", C_CYAN, pressedBtn == 3);
+    if (appMode == MODE_BUDDY) {
+        drawBigDockButton(c, 0, "CUIDAR", 0, C_PINK, pressedBtn == 0);
+        drawBigDockButton(c, 1, "JOGOS",  1, C_MINT, pressedBtn == 1);
+    } else if (appMode == MODE_CARE) {
+        drawBigDockButton(c, 0, "ROSTO",  2, C_PINK, pressedBtn == 0);
+        drawBigDockButton(c, 1, "JOGOS",  1, C_MINT, pressedBtn == 1);
+    } else if (appMode == MODE_MENU) {
+        drawBigDockButton(c, 0, "CUIDAR", 0, C_PINK, pressedBtn == 0);
+        drawBigDockButton(c, 1, "ROSTO",  2, C_MINT, pressedBtn == 1);
+    } else {
+        drawBigDockButton(c, 0, "JOGOS",  1, C_CYAN, pressedBtn == 0);
+        drawBigDockButton(c, 1, "ROSTO",  2, C_PINK, pressedBtn == 1);
+    }
 }
 
 // ===== Manga Eye Renderers =====
 static void drawMangaEyeNormal(GFXcanvas16& c, int cx, int cy, bool isLeft, float openFrac, float gx, float gy, const Theme& th, bool compact) {
-    int rx = compact ? 23 : 28;
-    int ry = (int)((compact ? 25 : 33) * openFrac);
+    int rx = compact ? 23 : (buddyStyle == STYLE_FOFINHA ? 30 : 28);
+    int ry = (int)((compact ? 25 : (buddyStyle == STYLE_FOFINHA ? 35 : 33)) * openFrac);
     if (ry < 5) {
         for (int t = -2; t <= 2; t++) c.drawFastHLine(cx - rx + 2, cy + t, rx * 2 - 4, th.eyeMain);
         c.fillCircle(cx - rx + 2, cy, 2, th.eyeMain);
@@ -666,9 +695,12 @@ static void drawMangaEyeNormal(GFXcanvas16& c, int cx, int cy, bool isLeft, floa
         int px = cx + (int)gx;
         int py = cy - ry / 8 + (int)gy;
         drawFilledEllipse(c, px, py, rx / 2 + 2, ry / 2, th.eyeDark);
+        if (buddyStyle == STYLE_ESTRELA) {
+            drawSparkleStar(c, px, py, compact ? 6 : 8, C_GOLD);
+        }
         c.fillCircle(px - (compact ? 6 : 8), py - (compact ? 6 : 8), compact ? 5 : 7, C_WHITE);
         c.fillCircle(px + (compact ? 7 : 9), py + (compact ? 5 : 7), 3, C_WHITE);
-        c.fillCircle(px - 1, py - (compact ? 10 : 14), 2, C_WHITE);
+        c.fillCircle(px - 1, py - (compact ? 10 : 14), buddyStyle == STYLE_FOFINHA ? 3 : 2, C_WHITE);
     }
     int wx = isLeft ? (cx - rx + 2) : (cx + rx - 2);
     int dir = isLeft ? -1 : 1;
@@ -746,7 +778,7 @@ static void drawCuteMouth(GFXcanvas16& c, int cx, int cy, Mood m, const Theme& t
         c.drawCircle(cx, cy + 3, 6, th.eyeInner);
         return;
     }
-    if (m == MOOD_HAPPY || m == MOOD_WELCOME || m == MOOD_STARRY || m == MOOD_JUMP) {
+    if (m == MOOD_HAPPY || m == MOOD_WELCOME || m == MOOD_STARRY || m == MOOD_JUMP || m == MOOD_BATH) {
         drawFilledEllipse(c, cx, cy + 4, 14, 10, C_PINK);
         c.fillRect(cx - 15, cy - 7, 31, 11, C_BLACK);
         c.drawCircle(cx - 7, cy, 7, th.eyeInner);
@@ -845,12 +877,18 @@ static void updateAndDrawParticles(GFXcanvas16& c) {
             c.setTextColor(p.color);
             c.setCursor((int)p.x, (int)p.y);
             c.print("Z");
+        } else if (p.kind == 4) {
+            // Translucent soap bubble!
+            c.drawCircle((int)p.x, (int)p.y, p.size, p.color);
+            if (p.size >= 4) c.drawCircle((int)p.x, (int)p.y, p.size - 1, C_CYAN);
+            c.fillCircle((int)p.x - p.size / 3, (int)p.y - p.size / 3, max(1, (int)p.size / 4), C_WHITE);
         }
     }
 }
 
-// ===== Forward declarations for game launchers =====
+// ===== Forward declarations for game & care launchers =====
 static void enterBuddyFace();
+static void enterCareMenu();
 static void enterMenu();
 static void startStarsGame();
 static void startVelhaGame();
@@ -878,8 +916,109 @@ static void launchMenuIndex(int idx) {
 
 static void enterBuddyFace() {
     appMode = MODE_BUDDY;
-    setMood(MOOD_HAPPY, 1400);
+    if (mood != MOOD_BATH && mood != MOOD_EATING && mood != MOOD_SLEEP) {
+        setMood(MOOD_HAPPY, 1400);
+    }
     broadcastCurrentState();
+}
+
+static void enterCareMenu() {
+    appMode = MODE_CARE;
+    speechActive = false;
+    sendSfx("CLICK");
+    broadcastCurrentState();
+}
+
+static void triggerCareBath() {
+    speechActive = false;
+    appMode = MODE_BUDDY;
+    addLove(3);
+    setMood(MOOD_BATH, 3600);
+    showToast("Banho cheiroso! :3", 3200);
+    for (int i = 0; i < 12; ++i) {
+        spawnParticle(4, random(24, 216), CANVAS_Y + random(120, 215),
+                      (float)random(-6, 7) * 0.1f, -1.2f - (float)random(0, 12) * 0.1f,
+                      (i % 2 == 0) ? C_CYAN : C_WHITE, random(5, 11), random(28, 48));
+    }
+    sendSfx("POWER");
+    broadcastCurrentState();
+}
+
+static void triggerCareFeed() {
+    speechActive = false;
+    appMode = MODE_BUDDY;
+    hunger = min(100, hunger + 28);
+    addLove(2);
+    foodIdx = (foodIdx + 1) % FOOD_COUNT;
+    foodY = 18.0f;
+    eatStep = 0;
+    setMood(MOOD_EATING, 2500);
+    showToast(FOOD_NAMES[foodIdx], 2000);
+    spawnSparkleBurst(120, CANVAS_Y + 140, 6, C_GOLD);
+    sendSfx("EAT");
+    broadcastCurrentState();
+}
+
+static void triggerCareTheme() {
+    themeIdx = (themeIdx + 1) % NUM_THEMES;
+    prefsDirty = true;
+    sendSfx("CLICK");
+    if (appMode == MODE_BUDDY && mood != MOOD_SLEEP) {
+        setMood(MOOD_STARRY, 1400);
+        showToast(THEMES[themeIdx].name, 1200);
+        spawnSparkleBurst(120, CANVAS_Y + 105, 8, THEMES[themeIdx].eyeMain);
+    }
+}
+
+static void triggerCareStyle() {
+    buddyStyle = (buddyStyle + 1) % STYLE_COUNT;
+    prefsDirty = true;
+    addLove(1);
+    sendSfx("BONUS");
+    if (appMode == MODE_BUDDY && mood != MOOD_SLEEP) {
+        setMood(MOOD_STARRY, 1500);
+        showToast(STYLE_NAMES[buddyStyle], 1400);
+        spawnSparkleBurst(120, CANVAS_Y + 95, 8, C_GOLD);
+    }
+}
+
+static void triggerCareAcc() {
+    accIdx = (accIdx + 1) % ACC_COUNT;
+    prefsDirty = true;
+    addLove(1);
+    sendSfx("CLICK");
+    if (appMode == MODE_BUDDY && mood != MOOD_SLEEP) {
+        setMood(MOOD_WINK, 1500);
+        showToast(ACC_NAMES[accIdx], 1400);
+        spawnSparkleBurst(120, CANVAS_Y + 52, 8, THEMES[themeIdx].accent);
+    }
+}
+
+static void triggerCareSleep() {
+    speechActive = false;
+    appMode = MODE_BUDDY;
+    if (mood == MOOD_SLEEP) {
+        setMood(MOOD_HAPPY, 1800);
+        showToast("Bom dia!", 1200);
+        spawnSparkleBurst(120, CANVAS_Y + 100, 6, C_MINT);
+        sendSfx("CLICK");
+    } else {
+        setMood(MOOD_SLEEP, 0);
+        sendSfx("PAUSE");
+    }
+    broadcastCurrentState();
+}
+
+static void launchCareIndex(int idx) {
+    careSel = idx;
+    switch (idx) {
+        case 0: triggerCareBath();  break;
+        case 1: triggerCareFeed();  break;
+        case 2: triggerCareTheme(); break;
+        case 3: triggerCareStyle(); break;
+        case 4: triggerCareAcc();   break;
+        case 5: triggerCareSleep(); break;
+    }
 }
 
 static void enterMenu() {
@@ -951,10 +1090,18 @@ static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
     int rx = (compact ? 166 : 172) + offX;
     int blushY = eyeCenterY + (compact ? 24 : 34);
 
-    if (mood == MOOD_HAPPY || mood == MOOD_WELCOME) {
+    if (mood == MOOD_HAPPY || mood == MOOD_WELCOME || mood == MOOD_BATH) {
         drawHappyArchEye(c, lx, eyeCenterY, th, compact);
         drawHappyArchEye(c, rx, eyeCenterY, th, compact);
-        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, true);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, (mood == MOOD_BATH) ? C_HOTPINK : th.blush, true);
+        if (mood == MOOD_BATH) {
+            // Foam bubbles on top of head!
+            c.fillCircle(96 + offX,  CANVAS_Y + 38 + offY, 10, C_WHITE);
+            c.fillCircle(112 + offX, CANVAS_Y + 32 + offY, 13, C_WHITE);
+            c.fillCircle(130 + offX, CANVAS_Y + 34 + offY, 11, C_WHITE);
+            c.fillCircle(144 + offX, CANVAS_Y + 40 + offY, 9,  C_CYAN);
+            c.drawCircle(112 + offX, CANVAS_Y + 32 + offY, 13, C_CYAN);
+        }
     } else if (mood == MOOD_STARRY || mood == MOOD_JUMP) {
         drawStarryEye(c, lx, eyeCenterY, t * 8.0f, th, compact);
         drawStarryEye(c, rx, eyeCenterY, t * 8.0f + 1.5f, th, compact);
@@ -976,6 +1123,10 @@ static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
         drawGiggleEye(c, lx, eyeCenterY, true, th, compact);
         drawGiggleEye(c, rx, eyeCenterY, false, th, compact);
         drawMangaBlush(c, lx - 16, rx + 16, blushY, C_HOTPINK, true, true);
+    } else if (mood == MOOD_BATH) {
+        uint8_t phase = (now / 110) % 2;
+        if (phase == 0) ledFx.solid(6, 32, 42);
+        else ledFx.solid(16, 42, 42);
     } else if (mood == MOOD_THINKING) {
         float gx = 6.0f * sinf(t * 2.0f);
         drawMangaEyeNormal(c, lx, eyeCenterY, true, 0.9f, gx, -8.0f, th, compact);
@@ -1038,6 +1189,15 @@ static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
         drawStarGlasses(c, lx, rx, eyeCenterY, compact);
     }
 
+    if (buddyStyle == STYLE_GATINHA && !compact) {
+        // Cute manga cat whiskers on both cheeks!
+        for (int w = -1; w <= 1; ++w) {
+            int wy = blushY + w * 6;
+            c.drawLine(lx - 42, wy + w * 2, lx - 20, wy, th.eyeInner);
+            c.drawLine(rx + 20, wy, rx + 42, wy + w * 2, th.eyeInner);
+        }
+    }
+
     bool talkingAnim = speechActive && (now - moodStartMs < 3500);
     drawCuteMouth(c, 120 + offX, eyeCenterY + (compact ? 26 : 38), mood, th, t, talkingAnim);
 
@@ -1073,6 +1233,86 @@ static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
     }
 
     updateAndDrawParticles(c);
+    drawBuddyDock(c);
+}
+
+// ===== Screen: 2x3 Buddy Care Menu (Banho, Comida, Cor, Tipo, Acessorios, Sono) =====
+static void renderCareFrame(GFXcanvas16& c, unsigned long now) {
+    drawBgStarfield(c, CANVAS_Y, DOCK_Y - CANVAS_Y);
+    drawBuddyTopBar(c, now);
+
+    drawCenteredText(c, "CUIDADOS DA BUDDY", 120, 29, 1, C_PINK);
+
+    const Theme& th = THEMES[themeIdx];
+    const char* titles[6] = { "BANHO", "COMIDA", "COR", "TIPO", "ACESSORIO", (mood == MOOD_SLEEP) ? "ACORDAR" : "SONO" };
+    const char* subs[6]   = { "Bolhas :3", FOOD_NAMES[foodIdx], th.name, STYLE_NAMES[buddyStyle], ACC_NAMES[accIdx], (mood == MOOD_SLEEP) ? "Bom dia!" : "Sonequinha" };
+    uint16_t cols[6]      = { C_CYAN, C_RED, th.eyeMain, C_GOLD, C_LILAC, C_MINT };
+
+    bool pcOn = isPcConnected(now);
+    for (int i = 0; i < 6; ++i) {
+        int col = i % 2;
+        int row = i / 2;
+        int x = 6 + col * 116;
+        int y = 42 + row * 71;
+        int w = 112, h = 65;
+        bool sel = (pcOn && careSel == i);
+
+        c.fillRoundRect(x, y, w, h, 10, sel ? C_PANEL_HI : C_PANEL);
+        c.drawRoundRect(x, y, w, h, 10, sel ? C_WHITE : cols[i]);
+        c.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 9, sel ? C_WHITE : cols[i]);
+
+        int cx = x + w / 2;
+        int iy = y + 22;
+
+        if (i == 0) {
+            // Soap bubbles + sponge sparkle
+            c.drawCircle(cx - 10, iy + 2, 8, C_CYAN);
+            c.fillCircle(cx - 12, iy - 1, 2, C_WHITE);
+            c.drawCircle(cx + 6, iy - 3, 10, C_WHITE);
+            c.drawCircle(cx + 6, iy - 3, 9, C_CYAN);
+            c.fillCircle(cx + 3, iy - 6, 2, C_WHITE);
+            c.drawCircle(cx + 18, iy + 6, 5, C_CYAN);
+        } else if (i == 1) {
+            // Strawberry treat icon
+            c.fillCircle(cx - 5, iy - 2, 6, C_RED);
+            c.fillCircle(cx + 5, iy - 2, 6, C_RED);
+            c.fillTriangle(cx - 11, iy, cx + 11, iy, cx, iy + 13, C_RED);
+            c.fillTriangle(cx - 6, iy - 8, cx + 6, iy - 8, cx, iy - 13, C_MINT);
+            c.drawPixel(cx - 3, iy + 1, C_GOLD);
+            c.drawPixel(cx + 3, iy + 3, C_GOLD);
+        } else if (i == 2) {
+            // Theme color heart icon
+            drawHeart(c, cx, iy, 11, th.eyeMain);
+            c.fillCircle(cx - 4, iy - 4, 3, C_WHITE);
+        } else if (i == 3) {
+            // Buddy Style (Tipo) sparkling face icon
+            c.fillCircle(cx, iy, 12, C_GOLD);
+            c.fillCircle(cx - 4, iy - 2, 2, C_BG_DARK);
+            c.fillCircle(cx + 4, iy - 2, 2, C_BG_DARK);
+            c.drawFastHLine(cx - 4, iy + 4, 9, C_BG_DARK);
+            drawSparkleStar(c, cx + 15, iy - 8, 5, C_PINK);
+        } else if (i == 4) {
+            // Accessory bow/crown icon
+            c.fillTriangle(cx, iy, cx - 14, iy - 8, cx - 12, iy + 8, C_HOTPINK);
+            c.fillTriangle(cx, iy, cx + 14, iy - 8, cx + 12, iy + 8, C_HOTPINK);
+            c.fillCircle(cx, iy, 4, C_GOLD);
+        } else {
+            // Sleep moon icon
+            c.fillCircle(cx - 2, iy, 11, C_GOLD);
+            c.fillCircle(cx + 4, iy - 3, 9, sel ? C_PANEL_HI : C_PANEL);
+            c.setTextSize(1);
+            c.setTextColor(C_CYAN);
+            c.setCursor(cx + 10, iy - 10);
+            c.print("Zz");
+        }
+
+        drawCenteredText(c, titles[i], cx, y + 39, 1, cols[i]);
+        // Truncate subtitle cleanly to 16 chars
+        char sbuf[17];
+        snprintf(sbuf, sizeof(sbuf), "%.16s", subs[i]);
+        drawCenteredText(c, sbuf, cx, y + 51, 1, C_SILVER);
+    }
+
     drawBuddyDock(c);
 }
 
@@ -1883,6 +2123,10 @@ static void updateBuddyRgbLed(unsigned long now) {
     if (mood == MOOD_SLEEP) {
         uint8_t b = (uint8_t)(4 + 8 * (0.5f + 0.5f * sinf(now * 0.0015f)));
         ledFx.solid(b / 2, 0, b);
+    } else if (mood == MOOD_BATH) {
+        uint8_t phase = (now / 110) % 2;
+        if (phase == 0) ledFx.solid(6, 32, 42);
+        else ledFx.solid(16, 42, 42);
     } else if (mood == MOOD_THINKING) {
         float p = 0.35f + 0.65f * (0.5f + 0.5f * sinf(now * 0.009f));
         ledFx.solid((uint8_t)(10 * p), (uint8_t)(24 * p), (uint8_t)(34 * p));
@@ -1909,7 +2153,7 @@ static void updateBuddyRgbLed(unsigned long now) {
     }
 }
 
-// ===== Buddy Dock & Face Touch Handlers =====
+// ===== Buddy 2-Button Dock Handler =====
 static void handleDockButton(int btn, unsigned long now) {
     if (now - lastBtnMs < 240) return;
     lastBtnMs = now;
@@ -1918,41 +2162,18 @@ static void handleDockButton(int btn, unsigned long now) {
     pressedBtnUntilMs = now + 180;
     sendSfx("CLICK");
 
-    if (btn == 0) {
-        speechActive = false;
-        appMode = MODE_BUDDY;
-        hunger = min(100, hunger + 28);
-        addLove(2);
-        foodIdx = (foodIdx + 1) % FOOD_COUNT;
-        foodY = 18.0f;
-        eatStep = 0;
-        setMood(MOOD_EATING, 2500);
-        showToast(FOOD_NAMES[foodIdx], 2000);
-        spawnSparkleBurst(120, CANVAS_Y + 140, 6, C_GOLD);
-        sendSfx("EAT");
-        broadcastCurrentState();
-    } else if (btn == 1) {
-        themeIdx = (themeIdx + 1) % NUM_THEMES;
-        prefsDirty = true;
-        if (appMode == MODE_BUDDY && mood != MOOD_SLEEP) {
-            setMood(MOOD_STARRY, 1400);
-            showToast(THEMES[themeIdx].name, 1200);
-            spawnSparkleBurst(120, CANVAS_Y + 105, 8, THEMES[themeIdx].eyeMain);
-        }
-    } else if (btn == 2) {
-        if (appMode == MODE_BUDDY) enterMenu();
-        else enterBuddyFace();
-    } else if (btn == 3) {
-        speechActive = false;
-        appMode = MODE_BUDDY;
-        if (mood == MOOD_SLEEP) {
-            setMood(MOOD_HAPPY, 1800);
-            showToast("Bom dia!", 1200);
-            spawnSparkleBurst(120, CANVAS_Y + 100, 6, C_MINT);
-        } else {
-            setMood(MOOD_SLEEP, 0);
-        }
-        broadcastCurrentState();
+    if (appMode == MODE_BUDDY) {
+        if (btn == 0) enterCareMenu();
+        else          enterMenu();
+    } else if (appMode == MODE_CARE) {
+        if (btn == 0) enterBuddyFace();
+        else          enterMenu();
+    } else if (appMode == MODE_MENU) {
+        if (btn == 0) enterCareMenu();
+        else          enterBuddyFace();
+    } else {
+        if (btn == 0) enterMenu();
+        else          enterBuddyFace();
     }
 }
 
@@ -2129,10 +2350,37 @@ static PcInput handleSerialLine(String cmd, unsigned long now) {
         Serial.printf("ACK:ACC=%u\n", accIdx);
         return out;
     }
+    if (cmd.startsWith("STYLE:")) {
+        int idx = cmd.substring(6).toInt();
+        if (idx >= 0 && idx < STYLE_COUNT) {
+            buddyStyle = idx;
+            prefsDirty = true;
+            appMode = MODE_BUDDY;
+            setMood(MOOD_STARRY, 1500);
+            showToast(STYLE_NAMES[buddyStyle], 1400);
+            spawnSparkleBurst(120, CANVAS_Y + 95, 8, C_GOLD);
+        }
+        Serial.printf("ACK:STYLE=%u\n", buddyStyle);
+        return out;
+    }
+    if (cmd.startsWith("CARE:")) {
+        String c = cmd.substring(5);
+        c.toUpperCase();
+        if (c == "BATH" || c == "BANHO")      triggerCareBath();
+        else if (c == "FEED" || c == "COMIDA") triggerCareFeed();
+        else if (c == "THEME" || c == "COR")   triggerCareTheme();
+        else if (c == "STYLE" || c == "TIPO")  triggerCareStyle();
+        else if (c == "ACC")                   triggerCareAcc();
+        else if (c == "SLEEP" || c == "SONO")  triggerCareSleep();
+        else                                   enterCareMenu();
+        Serial.printf("ACK:CARE=%s\n", c.c_str());
+        return out;
+    }
     if (cmd.startsWith("GAME:")) {
         String g = cmd.substring(5);
         g.toUpperCase();
         if (g == "BUDDY" || g == "ROSTO")          enterBuddyFace();
+        else if (g == "CARE" || g == "CUIDAR")     enterCareMenu();
         else if (g == "MENU")                      enterMenu();
         else if (g == "SNAKE")                     launchMenuIndex(0);
         else if (g == "PAC")                       launchMenuIndex(1);
@@ -2205,6 +2453,7 @@ void setup() {
     prefs.begin("buddy_mc", false);
     themeIdx      = prefs.getUChar("theme", 0) % NUM_THEMES;
     accIdx        = prefs.getUChar("acc", ACC_CAT_EARS) % ACC_COUNT;
+    buddyStyle    = prefs.getUChar("style", STYLE_KAWAII) % STYLE_COUNT;
     lovePoints    = prefs.getUInt("love", 1);
     bestStarScore = prefs.getUInt("best", 0);
     bestMemScore  = prefs.getUInt("bestMem", 0);
@@ -2281,10 +2530,26 @@ void loop() {
             }
         }
 
-        // Dock button tap check
+        // 2-Button Dock tap check
         if (ev.tapped && ev.tapY >= DOCK_Y - 4) {
-            int btn = constrain(ev.tapX / 60, 0, 3);
+            int btn = (ev.tapX < 120) ? 0 : 1;
             handleDockButton(btn, now);
+        } else if (appMode == MODE_CARE) {
+            if (pc.cmd == KEY_ESC) { enterBuddyFace(); }
+            else if (pc.cmd == KEY_LEFT || pc.cmd == KEY_RIGHT) { careSel = (careSel % 2 == 0) ? careSel + 1 : careSel - 1; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_UP)   { careSel = (careSel + 4) % 6; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_DOWN) { careSel = (careSel + 2) % 6; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_OK)   { launchCareIndex(careSel); }
+            else if (pc.cmd == KEY_1)    { launchCareIndex(0); }
+            else if (pc.cmd == KEY_2)    { launchCareIndex(1); }
+            else if (pc.cmd == KEY_3)    { launchCareIndex(2); }
+            else if (pc.cmd == KEY_4)    { launchCareIndex(3); }
+
+            if (ev.tapped && ev.tapY >= 40 && ev.tapY < DOCK_Y - 2) {
+                int col = constrain((ev.tapX - 6) / 116, 0, 1);
+                int row = constrain((ev.tapY - 42) / 71, 0, 2);
+                launchCareIndex(row * 2 + col);
+            }
         } else if (appMode == MODE_MENU) {
             if (pc.cmd == KEY_ESC) { enterBuddyFace(); }
             else if (pc.cmd == KEY_1) { launchMenuIndex(0); }
@@ -2450,6 +2715,12 @@ void loop() {
         spawnParticle(2, 185, CANVAS_Y + 78, 0.35f, -1.1f, THEMES[themeIdx].eyeInner, random(4, 8), 42);
     }
 
+    if (appMode == MODE_BUDDY && mood == MOOD_BATH && (now - lastZzzMs >= 260)) {
+        lastZzzMs = now;
+        spawnParticle(4, random(24, 216), CANVAS_Y + 210, (float)random(-5, 6) * 0.1f, -1.5f - (float)random(0, 10) * 0.1f,
+                      (random(0, 2) == 0) ? C_CYAN : C_WHITE, random(4, 10), random(30, 48));
+    }
+
     if (appMode == MODE_BUDDY && (mood == MOOD_IDLE || mood == MOOD_HUNGRY)) {
         if (!isBlinking && now >= nextBlinkMs) { isBlinking = true; blinkingClosing = true; }
         if (isBlinking) {
@@ -2480,6 +2751,7 @@ void loop() {
         lastPrefsSaveMs = now;
         prefs.putUChar("theme", themeIdx);
         prefs.putUChar("acc", accIdx);
+        prefs.putUChar("style", buddyStyle);
         prefs.putUInt("love", lovePoints);
         prefs.putUInt("best", bestStarScore);
         prefs.putUInt("bestMem", bestMemScore);
@@ -2489,6 +2761,7 @@ void loop() {
     if (now - lastFrameMs >= 30) {
         lastFrameMs = now;
         if (appMode == MODE_BUDDY)         { renderBuddyFrame(*fb, now); updateBuddyRgbLed(now); }
+        else if (appMode == MODE_CARE)     { renderCareFrame(*fb, now);  updateBuddyRgbLed(now); }
         else if (appMode == MODE_MENU)     { renderMenuFrame(*fb, now);  updateBuddyRgbLed(now); }
         else if (appMode == MODE_SNAKE)    { snakeGame.render(*fb, now); }
         else if (appMode == MODE_PAC)      { pacGame.render(*fb, now); }

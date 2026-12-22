@@ -579,6 +579,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button class="game-btn" style="border-color:#2df0ff" onclick="launchGame('ABAJUR')">🌙 Abajur</button>
         <button class="game-btn" style="border-color:#ffc323" onclick="launchGame('RANKING')">🏆 Ranking</button>
         <button class="game-btn" style="border-color:#ff6eb9" onclick="launchGame('BUDDY')">🌸 Rosto</button>
+        <button class="game-btn" style="border-color:#ff4fa3" onclick="launchGame('CARE')">💖 Cuidar</button>
       </div>
     </div>
 
@@ -634,7 +635,14 @@ HTML_PAGE = """<!DOCTYPE html>
   </div>
 
   <div class="controls">
-    <label>🎨 Atalhos rápidos:</label>
+    <label>💖 Cuidados e atalhos rápidos:</label>
+    <div class="row">
+      <button class="chip" onclick="sendCmd('CARE:BATH')">🛁 Banho</button>
+      <button class="chip" onclick="sendCmd('CARE:FEED')">🍓 Comida</button>
+      <button class="chip" onclick="sendCmd('CARE:STYLE')">✨ Tipo</button>
+      <button class="chip" onclick="sendCmd('CARE:SLEEP')">🌙 Sono</button>
+      <button class="chip" onclick="sendCmd('GAME:CARE')">💖 Cuidar</button>
+    </div>
     <div class="row">
       <button class="chip" onclick="sendCmd('THEME:0')">🌸 Rosa</button>
       <button class="chip" onclick="sendCmd('THEME:1')">💚 Verde</button>
@@ -768,6 +776,7 @@ function updateStateUI(mode, score, meta) {
   gameState = mode || 'BUDDY';
   const labels = {
     BUDDY: 'TELA: ROSTO DA BUDDY',
+    CARE: 'TELA: CUIDADOS DA BUDDY',
     MENU: 'TELA: MENU DE JOGOS (2x5)',
     SNAKE: 'JOGANDO: NEON SNAKE (TAM ' + meta + ')',
     PAC: 'JOGANDO: PAC-NEON (FASE ' + meta + ')',

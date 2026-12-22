@@ -13,7 +13,15 @@ Amiguinha virtual estilo **Mangá / Kawaii** rodando a **~33 FPS sem piscar** (f
   * ✌️ **Dois toques rápidos:** Beijinho com coração gigante subindo na tela
   * 🤗 **Segurar o dedo no rosto:** Carinha envergonhada (`> /// <`)
   * 🌀 **Desenhar círculos no rosto:** Olhinhos em espiral girando (`@ @`)
-* **Menu 2×5 de Jogos e Atividades (`JOGOS`):**
+* **Tela Inicial limpa com 2 botões grandes embaixo:**
+  * 💖 **`CUIDAR`** — abre a tela **Cuidados da Buddy (grade 2×3)** com:
+    1. 🛁 **Banho** (animação espumosa com bolhas de sabão subindo pela tela + LED azul-água)
+    2. 🍓 **Comida** (4 docinhos: *Morango, Cupcake Rosa, Sorvete de Menta e Bolinho Estrela*)
+    3. 🎨 **Cor** (5 temas sincronizados com o LED RGB: *Rosa, Verde, Ciano, Lilás e Sol*)
+    4. ✨ **Tipo** (4 estilos de rostinho salvos na NVS: *Kawaii, Gatinha com bigodinhos, Estrela e Fofinha*)
+    5. 🎀 **Acessório** (7 acessórios mangá)
+    6. 🌙 **Sono / Acordar** (`Zzz` + luz noturna suave)
+  * 🎮 **`JOGOS`** — abre o **Menu 2×5 de Jogos e Atividades**:
   1. 🐍 **NEON SNAKE (Tela cheia):** Cobrinha interpolada com modo **Portal** ou **Parede**, Estrela Dourada bônus (+50) e power-ups (*2X Fever*, *Slow-Mo* e *Shrink*).
   2. 👻 **PAC-NEON (Tela cheia):** Labirinto 15×16 com túnel warp, 4 fantasmas com IA distinta, Power Pellets, combo de pontos, frutas bônus e múltiplas fases.
   3. 🎵 **GENIUS (Sequência Musical):** 4 quadrantes luminosos sincronizados com o **LED RGB (`GPIO 48`)**, **4 notas musicais reais**, velocidade progressiva, controle por toque ou teclas `1/2/3/4`/setas e recorde no Ranking.
