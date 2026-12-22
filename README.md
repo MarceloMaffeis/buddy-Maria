@@ -33,10 +33,12 @@ Amiguinha virtual estilo **Mangá / Kawaii** rodando a **~33 FPS sem piscar** (f
   9. 🔮 **Cristal das Respostas Mágicas (Oráculo):** Consulte por toque ou `Enter`.
   10. 🌙 **Abajur Céu Estrelado:** Estrelas cadentes + luz noturna RGB com 4 paletas.
   11. 🏆 **Hall da Fama Top 5:** Ranking persistente na NVS com seletor de 3 iniciais para **Snake, Pac-Neon, Genius e Estrelas**.
-* **Painel Web Unificado (PC, Raspberry Pi 4 e Celular):**
-  * **Aba `✨ Chat IA`:** conversa com voz infantil/kawaii (`edge-tts`, 4 estilos), microfone e balão de fala na tela 2.8".
-  * **Aba `💌 Recadinho`:** envia recados diretos com expressão escolhida e voz.
-  * **Aba `🎮 Jogos & Teclado`:** abre qualquer jogo com 1 clique, exibe placar ao vivo, captura o **teclado** (`Setas`/`WASD`, `1-4` no Genius, `Enter`/`Espaço`, `P`/`ESC`, `M`, `A-Z` nas iniciais), traz **D-Pad + pads Genius touch para celular** e toca **efeitos sonoros 8-bit chiptune + notas do Genius + música de fundo** via Web Audio em tempo real!
+* **Painel Web Unificado em 5 Telas Separadas (PC, Raspberry Pi 4 e Celular):**
+  * **Tela `✨ Chat IA`:** conversa com voz infantil/kawaii (`edge-tts`, 4 estilos), microfone e balão de fala na tela 2.8".
+  * **Tela `🎮 Jogos`:** abre qualquer um dos 11 jogos (incluindo RPG, Xadrez, Dama, Snake, Pac-Neon e Genius), exibe placar ao vivo, captura o **teclado** (`Setas`/`WASD`, `1-4`, `Enter`/`Espaço`, `P`/`ESC`, `M`), traz **D-Pad + pads Genius touch para celular** e toca **efeitos sonoros 8-bit chiptune + notas do Genius + música de fundo** via Web Audio em tempo real!
+  * **Tela `💖 Cuidados`:** área dedicada com cartões grandes para dar **Banho**, **Comidinha**, **Sono/Acordar** ou abrir o menu Cuidar direto no ESP32-S3.
+  * **Tela `🎀 Formas`:** área dedicada para personalizar a **Forma/Tipo do Rostinho** (*Kawaii, Gatinha, Estrela, Fofinha*), **Cor do Tema + LED RGB** (5 cores) e **Acessórios Mangá** (7 opções).
+  * **Tela `💌 Recado`:** envia recadinhos diretos com expressão escolhida e voz para a telinha.
 
 ---
 

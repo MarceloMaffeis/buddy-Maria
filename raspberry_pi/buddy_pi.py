@@ -439,12 +439,12 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>Buddy da Maria Clara v5.0 — Raspberry Pi &amp; Celular</title>
+<title>Buddy da Maria Clara v5.4 — Raspberry Pi &amp; Celular</title>
 <style>
-  :root { --bg:#120d1c; --card:#1d152c; --pink:#ff6eb9; --cyan:#2df0ff; --mint:#55f5aa; --gold:#ffd746; --text:#fff7fc; --muted:#b9a7cf; }
+  :root { --bg:#120d1c; --card:#1d152c; --pink:#ff6eb9; --cyan:#2df0ff; --mint:#55f5aa; --gold:#ffd746; --lilac:#c87dff; --text:#fff7fc; --muted:#b9a7cf; }
   * { box-sizing:border-box; font-family:'Segoe UI',system-ui,sans-serif; }
   body { margin:0; background:radial-gradient(circle at top,#28173b,var(--bg)); color:var(--text); min-height:100vh; display:flex; justify-content:center; padding:10px; }
-  .app { width:100%; max-width:760px; background:var(--card); border:2px solid #3c2957; border-radius:22px; padding:14px; display:flex; flex-direction:column; gap:11px; }
+  .app { width:100%; max-width:780px; background:var(--card); border:2px solid #3c2957; border-radius:22px; padding:14px; display:flex; flex-direction:column; gap:12px; }
   .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
   .title { font-size:1.25rem; font-weight:800; color:var(--pink); }
   .title span { color:var(--mint); }
@@ -452,11 +452,35 @@ HTML_PAGE = """<!DOCTYPE html>
   .badge { padding:4px 9px; border-radius:999px; background:#2c2140; border:1px solid #4a3769; }
   .badge.ok { border-color:var(--mint); color:var(--mint); }
   .badge.warn { border-color:var(--gold); color:var(--gold); }
-  .tabs { display:flex; gap:6px; }
-  .tab { flex:1; padding:9px 6px; border-radius:14px; border:2px solid #3c2957; background:#261c38; color:var(--muted); font-weight:700; cursor:pointer; font-size:0.86rem; }
+  .tabs { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; }
+  .tab {
+    padding:9px 4px; border-radius:14px; border:2px solid #3c2957; background:#261c38; color:var(--muted);
+    font-weight:700; cursor:pointer; font-size:0.8rem; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:2px;
+  }
   .tab.active { border-color:var(--pink); color:var(--text); background:#381d45; }
+  .tab.dad.active { border-color:var(--gold); color:var(--gold); background:#332914; }
   .tab.arcade.active { border-color:var(--cyan); background:#142a42; color:var(--cyan); }
-  .chat-box { height:250px; overflow-y:auto; background:#120d1a; border-radius:16px; padding:12px; border:1px solid #33224a; display:flex; flex-direction:column; gap:10px; }
+  .tab.care.active { border-color:var(--mint); background:#14332a; color:var(--mint); }
+  .tab.style.active { border-color:var(--lilac); background:#2d1b46; color:var(--lilac); }
+  .section-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding-bottom:4px; border-bottom:1px solid #33224a; margin-bottom:2px; }
+  .section-title { font-size:0.98rem; font-weight:800; color:var(--text); }
+  .section-sub { font-size:0.76rem; color:var(--muted); }
+  .action-grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  @media (max-width:420px) { .action-grid { grid-template-columns:1fr; } }
+  .action-card {
+    padding:12px 11px; border-radius:15px; border:2px solid #3b2d59; background:#1c1733; color:var(--text);
+    cursor:pointer; text-align:left; display:flex; flex-direction:column; gap:3px;
+  }
+  .action-card:active { transform:scale(0.97); }
+  .action-card .ac-ico { font-size:1.45rem; line-height:1; }
+  .action-card .ac-title { font-weight:800; font-size:0.9rem; }
+  .action-card .ac-desc { font-size:0.73rem; color:var(--muted); line-height:1.3; }
+  .choice-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(105px, 1fr)); gap:7px; }
+  .choice-btn { padding:10px 8px; border-radius:13px; border:2px solid #3b2d59; background:#1c1733; color:var(--text); font-weight:700; cursor:pointer; font-size:0.83rem; text-align:center; }
+  .choice-btn:active { transform:scale(0.96); }
+  .status-pill { font-size:0.78rem; color:var(--mint); background:#122922; border:1px solid #2b6b54; padding:6px 10px; border-radius:11px; }
+  .chat-box { height:300px; overflow-y:auto; background:#120d1a; border-radius:16px; padding:12px; border:1px solid #33224a; display:flex; flex-direction:column; gap:10px; }
   .msg { max-width:86%; padding:10px 13px; border-radius:15px; line-height:1.4; font-size:0.94rem; }
   .msg.user { align-self:flex-end; background:#3c1f4d; border:1px solid var(--pink); }
   .msg.buddy { align-self:flex-start; background:#17332a; border:1px solid var(--mint); }
@@ -496,16 +520,18 @@ HTML_PAGE = """<!DOCTYPE html>
 <body>
 <div class="app">
   <div class="top">
-    <div class="title">🍓 Buddy da <span>Maria Clara</span> <small style="font-size:0.7rem;color:var(--cyan)">v5.0</small></div>
+    <div class="title">🍓 Buddy da <span>Maria Clara</span> <small style="font-size:0.7rem;color:var(--cyan)">v5.4</small></div>
     <div class="badges">
       <div id="bSerial" class="badge">ESP32: ...</div>
       <div id="bAi" class="badge">IA: ...</div>
     </div>
   </div>
   <div class="tabs">
-    <button id="tAi" class="tab active" onclick="setTab('ai')">✨ Chat IA</button>
-    <button id="tDad" class="tab" onclick="setTab('dad')">💌 Recadinho</button>
-    <button id="tArcade" class="tab arcade" onclick="setTab('arcade')">🎮 Jogos</button>
+    <button id="tAi" class="tab active" onclick="setTab('ai')"><span>✨</span><span>Chat</span></button>
+    <button id="tArcade" class="tab arcade" onclick="setTab('arcade')"><span>🎮</span><span>Jogos</span></button>
+    <button id="tCare" class="tab care" onclick="setTab('care')"><span>💖</span><span>Cuidar</span></button>
+    <button id="tStyle" class="tab style" onclick="setTab('style')"><span>🎀</span><span>Formas</span></button>
+    <button id="tDad" class="tab dad" onclick="setTab('dad')"><span>💌</span><span>Recado</span></button>
   </div>
 
   <!-- TAB 1: AI CHAT -->
@@ -579,8 +605,8 @@ HTML_PAGE = """<!DOCTYPE html>
         <button class="game-btn" style="border-color:#c87dff" onclick="launchGame('ORACLE')">🔮 Oráculo</button>
         <button class="game-btn" style="border-color:#2df0ff" onclick="launchGame('ABAJUR')">🌙 Abajur</button>
         <button class="game-btn" style="border-color:#ffc323" onclick="launchGame('RANKING')">🏆 Ranking</button>
+        <button class="game-btn" style="border-color:#2df0ff" onclick="launchGame('MENU')">📜 Lista ESP</button>
         <button class="game-btn" style="border-color:#ff6eb9" onclick="launchGame('BUDDY')">🌸 Rosto</button>
-        <button class="game-btn" style="border-color:#ff4fa3" onclick="launchGame('CARE')">💖 Cuidar</button>
       </div>
     </div>
 
@@ -635,27 +661,82 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <div class="controls">
-    <label>💖 Cuidados e atalhos rápidos:</label>
-    <div class="row">
-      <button class="chip" onclick="sendCmd('CARE:BATH')">🛁 Banho</button>
-      <button class="chip" onclick="sendCmd('CARE:FEED')">🍓 Comida</button>
-      <button class="chip" onclick="sendCmd('CARE:STYLE')">✨ Tipo</button>
-      <button class="chip" onclick="sendCmd('CARE:SLEEP')">🌙 Sono</button>
-      <button class="chip" onclick="sendCmd('GAME:CARE')">💖 Cuidar</button>
+  <!-- TAB 4: CUIDADOS DA BUDDY -->
+  <div id="panelCare" class="hidden">
+    <div class="controls" style="gap:10px">
+      <div class="section-head">
+        <div>
+          <div class="section-title">💖 Cuidados da Buddy</div>
+          <div class="section-sub">Banho, comidinha e descanso na telinha 2.8".</div>
+        </div>
+        <button class="chip" onclick="sendCareAction('GAME:BUDDY', 'Voltou para o rostinho da Buddy')">🌸 Rosto</button>
+      </div>
+      <div class="action-grid">
+        <button class="action-card" style="border-color:#2df0ff" onclick="sendCareAction('CARE:BATH', 'Banho cheiroso com bolhas! 🛁')">
+          <span class="ac-ico">🛁</span>
+          <span class="ac-title" style="color:#2df0ff">Dar Banho</span>
+          <span class="ac-desc">Espuma, bolhas subindo e LED azul-água.</span>
+        </button>
+        <button class="action-card" style="border-color:#ff5b7e" onclick="sendCareAction('CARE:FEED', 'Hora do lanchinho! 🍓')">
+          <span class="ac-ico">🍓</span>
+          <span class="ac-title" style="color:#ff85a2">Dar Comidinha</span>
+          <span class="ac-desc">Morango, Cupcake, Sorvete ou Bolinho Estrela.</span>
+        </button>
+        <button class="action-card" style="border-color:#55f5aa" onclick="sendCareAction('CARE:SLEEP', 'Modo Sono / Acordar alternado 🌙')">
+          <span class="ac-ico">🌙</span>
+          <span class="ac-title" style="color:#55f5aa">Sono / Acordar</span>
+          <span class="ac-desc">Sonequinha Zzz com luz noturna suave.</span>
+        </button>
+        <button class="action-card" style="border-color:#ff6eb9" onclick="sendCareAction('GAME:CARE', 'Menu de Cuidados aberto no ESP32 💖')">
+          <span class="ac-ico">📱</span>
+          <span class="ac-title" style="color:#ff6eb9">Menu Cuidar ESP32</span>
+          <span class="ac-desc">Abre a grade 2×3 de cuidados na telinha.</span>
+        </button>
+      </div>
+      <div id="careStatus" class="status-pill">✨ Toque em um cuidado acima!</div>
     </div>
-    <div class="row">
-      <button class="chip" onclick="sendCmd('THEME:0')">🌸 Rosa</button>
-      <button class="chip" onclick="sendCmd('THEME:1')">💚 Verde</button>
-      <button class="chip" onclick="sendCmd('THEME:2')">🩵 Ciano</button>
-      <button class="chip" onclick="sendCmd('THEME:3')">💜 Lilás</button>
-      <button class="chip" onclick="sendCmd('THEME:4')">⭐ Sol</button>
-      <button class="chip" onclick="sendCmd('ACC:1')">🐱 Gatinho</button>
-      <button class="chip" onclick="sendCmd('ACC:2')">🎀 Lacinho</button>
-      <button class="chip" onclick="sendCmd('ACC:3')">👑 Coroa</button>
-      <button class="chip" onclick="sendCmd('ACC:4')">🐰 Coelho</button>
-      <button class="chip" onclick="sendCmd('ACC:5')">⭐ Óculos</button>
-      <button class="chip" onclick="sendCmd('ACC:6')">🌸 Sakura</button>
+  </div>
+
+  <!-- TAB 5: FORMAS, CORES E ACESSORIOS -->
+  <div id="panelStyle" class="hidden">
+    <div class="controls" style="gap:10px">
+      <div class="section-head">
+        <div>
+          <div class="section-title">🎀 Formas, Cores &amp; Acessórios</div>
+          <div class="section-sub">Estilo do rostinho, cor do tema e acessórios.</div>
+        </div>
+        <button class="chip" onclick="sendStyleAction('GAME:BUDDY', 'Mostrando o rostinho da Buddy')">🌸 Rosto</button>
+      </div>
+
+      <label>✨ Forma / Tipo do Rostinho:</label>
+      <div class="choice-grid">
+        <button class="choice-btn" style="border-color:#ff6eb9" onclick="sendStyleAction('STYLE:0', 'Forma: Kawaii 🌸')">🌸 Kawaii</button>
+        <button class="choice-btn" style="border-color:#ffd746" onclick="sendStyleAction('STYLE:1', 'Forma: Gatinha 🐱')">🐱 Gatinha</button>
+        <button class="choice-btn" style="border-color:#2df0ff" onclick="sendStyleAction('STYLE:2', 'Forma: Estrela ⭐')">⭐ Estrela</button>
+        <button class="choice-btn" style="border-color:#c87dff" onclick="sendStyleAction('STYLE:3', 'Forma: Fofinha ☁️')">☁️ Fofinha</button>
+      </div>
+
+      <label>🎨 Cor do Tema + LED RGB:</label>
+      <div class="choice-grid">
+        <button class="choice-btn" style="border-color:#ff6eb9" onclick="sendStyleAction('THEME:0', 'Tema: Rosa 🌸')">🌸 Rosa</button>
+        <button class="choice-btn" style="border-color:#55f5aa" onclick="sendStyleAction('THEME:1', 'Tema: Verde 💚')">💚 Verde</button>
+        <button class="choice-btn" style="border-color:#2df0ff" onclick="sendStyleAction('THEME:2', 'Tema: Ciano 🩵')">🩵 Ciano</button>
+        <button class="choice-btn" style="border-color:#c87dff" onclick="sendStyleAction('THEME:3', 'Tema: Lilás 💜')">💜 Lilás</button>
+        <button class="choice-btn" style="border-color:#ffd746" onclick="sendStyleAction('THEME:4', 'Tema: Sol ⭐')">⭐ Sol</button>
+      </div>
+
+      <label>👑 Acessórios Mangá:</label>
+      <div class="choice-grid">
+        <button class="choice-btn" onclick="sendStyleAction('ACC:0', 'Acessório: Clássico ✨')">✨ Clássico</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:1', 'Acessório: Gatinho 🐱')">🐱 Gatinho</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:2', 'Acessório: Lacinho 🎀')">🎀 Lacinho</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:3', 'Acessório: Coroa 👑')">👑 Coroa</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:4', 'Acessório: Coelho 🐰')">🐰 Coelho</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:5', 'Acessório: Óculos ⭐')">⭐ Óculos</button>
+        <button class="choice-btn" onclick="sendStyleAction('ACC:6', 'Acessório: Sakura 🌸')">🌸 Sakura</button>
+      </div>
+
+      <div id="styleStatus" class="status-pill">🎨 Escolha a forma, cor ou acessório da Buddy!</div>
     </div>
   </div>
 </div>
@@ -769,10 +850,12 @@ function test8Bit() { ensureAudio(); playSfx('START'); arcSfx.textContent='♪ T
 function setTab(t){
   ensureAudio();
   activeTab = t;
-  tAi.classList.toggle('active', t==='ai'); tDad.classList.toggle('active', t==='dad'); tArcade.classList.toggle('active', t==='arcade');
-  panelAi.classList.toggle('hidden', t!=='ai'); panelDad.classList.toggle('hidden', t!=='dad'); panelArcade.classList.toggle('hidden', t!=='arcade');
+  const tabs = [['ai',tAi,panelAi],['dad',tDad,panelDad],['arcade',tArcade,panelArcade],['care',tCare,panelCare],['style',tStyle,panelStyle]];
+  for (const [id, btn, panel] of tabs) { btn.classList.toggle('active', t===id); panel.classList.toggle('hidden', t!==id); }
   if (t === 'arcade') sendCmd('SYNC');
 }
+function sendCareAction(cmd, msg){ ensureAudio(); sendCmd(cmd); if (window.careStatus) careStatus.textContent = '✓ ' + msg; }
+function sendStyleAction(cmd, msg){ ensureAudio(); sendCmd(cmd); if (window.styleStatus) styleStatus.textContent = '✓ ' + msg; }
 function updateStateUI(mode, score, meta) {
   gameState = mode || 'BUDDY';
   const labels = {
