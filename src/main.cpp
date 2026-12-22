@@ -7,6 +7,8 @@
 #include "game_snake.h"
 #include "game_pac.h"
 #include "game_genius.h"
+#include "game_chess.h"
+#include "game_checkers.h"
 
 // ===== Buddy Color Themes =====
 struct Theme {
@@ -88,6 +90,8 @@ enum AppMode : uint8_t {
     MODE_PAC,
     MODE_GENIUS,
     MODE_STARS,
+    MODE_CHESS,
+    MODE_CHECKERS,
     MODE_VELHA,
     MODE_ORACLE,
     MODE_ABAJUR,
@@ -111,12 +115,14 @@ static uint32_t bestMemScore = 0;
 static int      hunger = 85;
 static bool     winkRightEye = true;
 
-// Arcade games
-static SnakeGame  snakeGame;
-static PacGame    pacGame;
-static GeniusGame geniusGame;
+// Arcade & Board games
+static SnakeGame    snakeGame;
+static PacGame      pacGame;
+static GeniusGame   geniusGame;
+static ChessGame    chessGame;
+static CheckersGame checkersGame;
 
-// 2x4 Menu selection (0..7)
+// 2x5 Menu selection (0..9)
 static int menuSel = 0;
 
 // Game Over & 3-Letter Initials Picker
@@ -283,6 +289,8 @@ static const char* modeNameStr(AppMode m) {
         case MODE_PAC:      return pacGame.paused ? "PAUSE" : "PAC";
         case MODE_GENIUS:   return geniusGame.paused ? "PAUSE" : "GENIUS";
         case MODE_STARS:    return starPaused ? "PAUSE" : "STARS";
+        case MODE_CHESS:    return (chessGame.phase == 3) ? "PAUSE" : "CHESS";
+        case MODE_CHECKERS: return (checkersGame.phase == 3) ? "PAUSE" : "CHECKERS";
         case MODE_VELHA:    return "VELHA";
         case MODE_ORACLE:   return "ORACLE";
         case MODE_ABAJUR:   return "ABAJUR";
@@ -296,7 +304,9 @@ static void broadcastCurrentState() {
     if (appMode == MODE_SNAKE)       sendStateTelemetry(snakeGame.paused ? "PAUSE" : "SNAKE", snakeGame.score, (uint16_t)snakeGame.len);
     else if (appMode == MODE_PAC)    sendStateTelemetry(pacGame.paused ? "PAUSE" : "PAC", pacGame.score, (uint16_t)pacGame.stage);
     else if (appMode == MODE_GENIUS) sendStateTelemetry(geniusGame.paused ? "PAUSE" : "GENIUS", geniusGame.score, (uint16_t)geniusGame.seqLen);
-    else if (appMode == MODE_STARS)  sendStateTelemetry(starPaused ? "PAUSE" : "STARS", starScore, (uint16_t)starLives);
+    else if (appMode == MODE_STARS)    sendStateTelemetry(starPaused ? "PAUSE" : "STARS", starScore, (uint16_t)starLives);
+    else if (appMode == MODE_CHESS)    sendStateTelemetry((chessGame.phase == 3) ? "PAUSE" : "CHESS", (uint32_t)chessGame.moveNumber, chessGame.vsAi ? 1 : 2);
+    else if (appMode == MODE_CHECKERS) sendStateTelemetry((checkersGame.phase == 3) ? "PAUSE" : "CHECKERS", (uint32_t)checkersGame.whiteLeft, (uint16_t)checkersGame.darkLeft);
     else if (appMode == MODE_GAMEOVER) sendStateTelemetry("GAMEOVER", lastScore, lastMeta);
     else if (appMode == MODE_VELHA)  sendStateTelemetry("VELHA", (uint32_t)tttWinsUser, (uint16_t)tttWinsBuddy);
     else if (appMode == MODE_BUDDY)  sendStateTelemetry("BUDDY", lovePoints, (uint16_t)themeIdx);
@@ -853,14 +863,16 @@ static void launchMenuIndex(int idx) {
     menuSel = idx;
     speechActive = false;
     switch (idx) {
-        case 0: snakeGame.start(true); appMode = MODE_SNAKE; break;
-        case 1: pacGame.start();       appMode = MODE_PAC;   break;
-        case 2: geniusGame.start();    appMode = MODE_GENIUS; break;
-        case 3: startStarsGame();      break;
-        case 4: startVelhaGame();      break;
-        case 5: startOracleMode();     break;
-        case 6: startAbajurMode();     break;
-        case 7: enterRanking(GAME_SNAKE); break;
+        case 0: snakeGame.start(true);         appMode = MODE_SNAKE;    break;
+        case 1: pacGame.start();               appMode = MODE_PAC;      break;
+        case 2: geniusGame.start();            appMode = MODE_GENIUS;   break;
+        case 3: startStarsGame();              break;
+        case 4: chessGame.openModeSelect();    appMode = MODE_CHESS;    break;
+        case 5: checkersGame.openModeSelect(); appMode = MODE_CHECKERS; break;
+        case 6: startVelhaGame();              break;
+        case 7: startOracleMode();             break;
+        case 8: startAbajurMode();             break;
+        case 9: enterRanking(GAME_SNAKE);      break;
     }
 }
 
@@ -1064,19 +1076,21 @@ static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
     drawBuddyDock(c);
 }
 
-// ===== Screen 1: 2x4 Visual Games Menu (8 activities!) =====
+// ===== Screen 1: 2x5 Visual Games Menu (10 activities!) =====
 static void renderMenuFrame(GFXcanvas16& c, unsigned long now) {
     drawBgStarfield(c, CANVAS_Y, DOCK_Y - CANVAS_Y);
     drawBuddyTopBar(c, now);
 
-    drawCenteredText(c, "ESCOLHA UM JOGO!", 120, 29, 1, C_CYAN);
+    drawCenteredText(c, "ESCOLHA UM JOGO!", 120, 28, 1, C_CYAN);
 
     struct MenuItem { const char* title; const char* sub; uint16_t col; };
-    static constexpr MenuItem items[8] = {
+    static constexpr MenuItem items[10] = {
         { "SNAKE",    "Cobrinha Neon", C_GREEN   },
         { "PAC-NEON", "Labirinto",     C_YELLOW  },
         { "GENIUS",   "Sequencia Som", C_MAGENTA },
         { "ESTRELAS", "Pegue no Ar",   C_GOLD    },
+        { "XADREZ",   "Medieval 1P/2P",C_IVORY   },
+        { "DAMA",     "Brasil 1P/2P",  C_RED     },
         { "VELHA",    "Coracao x Est", C_MINT    },
         { "ORACULO",  "Cristal Sim/N", C_LILAC   },
         { "ABAJUR",   "Luz Noturna",   C_CYAN    },
@@ -1084,65 +1098,77 @@ static void renderMenuFrame(GFXcanvas16& c, unsigned long now) {
     };
 
     bool pcOn = isPcConnected(now);
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 10; ++i) {
         int col = i % 2;
         int row = i / 2;
         int x = 6 + col * 116;
-        int y = 41 + row * 53;
-        int w = 112, h = 49;
+        int y = 38 + row * 44;
+        int w = 112, h = 41;
         bool sel = (pcOn && menuSel == i);
 
         c.fillRoundRect(x, y, w, h, 8, sel ? C_PANEL_HI : C_PANEL);
         c.drawRoundRect(x, y, w, h, 8, sel ? C_WHITE : items[i].col);
 
-        int ix = x + 20;
+        int ix = x + 19;
         int iy = y + h / 2;
 
         if (i == 0) {
-            // Mini Snake icon
-            for (int s = 0; s < 3; ++s) c.fillRoundRect(ix - 12 + s * 7, iy - 4 + (s % 2) * 3, 7, 7, 2, (s == 2) ? C_LIME : C_GREEN);
-            c.fillCircle(ix + 12, iy, 3, C_RED);
+            for (int s = 0; s < 3; ++s) c.fillRoundRect(ix - 11 + s * 6, iy - 3 + (s % 2) * 2, 6, 6, 2, (s == 2) ? C_LIME : C_GREEN);
+            c.fillCircle(ix + 11, iy, 2, C_RED);
         } else if (i == 1) {
-            // Mini Pac icon
-            c.fillCircle(ix - 2, iy, 9, C_YELLOW);
-            c.fillTriangle(ix - 2, iy, ix + 9, iy - 5, ix + 9, iy + 5, sel ? C_PANEL_HI : C_PANEL);
-            c.fillCircle(ix + 11, iy, 2, C_GOLD);
+            c.fillCircle(ix - 2, iy, 8, C_YELLOW);
+            c.fillTriangle(ix - 2, iy, ix + 8, iy - 4, ix + 8, iy + 4, sel ? C_PANEL_HI : C_PANEL);
+            c.fillCircle(ix + 10, iy, 2, C_GOLD);
         } else if (i == 2) {
-            // 4 Genius pads icon
-            c.fillRoundRect(ix - 11, iy - 11, 10, 10, 3, C_HOTPINK);
-            c.fillRoundRect(ix + 1,  iy - 11, 10, 10, 3, C_GREEN);
-            c.fillRoundRect(ix - 11, iy + 1,  10, 10, 3, C_CYAN);
-            c.fillRoundRect(ix + 1,  iy + 1,  10, 10, 3, C_GOLD);
+            c.fillRoundRect(ix - 10, iy - 10, 9, 9, 2, C_HOTPINK);
+            c.fillRoundRect(ix + 1,  iy - 10, 9, 9, 2, C_GREEN);
+            c.fillRoundRect(ix - 10, iy + 1,  9, 9, 2, C_CYAN);
+            c.fillRoundRect(ix + 1,  iy + 1,  9, 9, 2, C_GOLD);
         } else if (i == 3) {
-            drawSparkleStar(c, ix, iy, 12, C_GOLD);
+            drawSparkleStar(c, ix, iy, 10, C_GOLD);
         } else if (i == 4) {
-            c.drawFastVLine(ix - 4, iy - 10, 20, C_MINT);
-            c.drawFastVLine(ix + 4, iy - 10, 20, C_MINT);
-            c.drawFastHLine(ix - 10, iy - 4, 20, C_MINT);
-            c.drawFastHLine(ix - 10, iy + 4, 20, C_MINT);
-            drawHeart(c, ix - 8, iy - 8, 3, C_PINK);
+            // Medieval Chess Crown/King icon
+            c.fillRect(ix - 1, iy - 11, 3, 5, C_GOLD);
+            c.fillRect(ix - 3, iy - 9, 7, 2, C_GOLD);
+            c.fillRoundRect(ix - 7, iy - 6, 15, 5, 2, C_IVORY);
+            c.fillTriangle(ix, iy - 3, ix - 8, iy + 8, ix + 8, iy + 8, C_IVORY);
+            c.fillRect(ix - 9, iy + 7, 19, 3, C_GOLD);
         } else if (i == 5) {
-            c.fillCircle(ix, iy - 2, 10, C_LILAC);
-            c.fillCircle(ix - 3, iy - 5, 3, C_WHITE);
-            c.fillRoundRect(ix - 8, iy + 7, 16, 4, 2, C_GOLD);
+            // Checkers Dama crowned disc icon
+            c.fillCircle(ix, iy + 1, 9, rgb565(90, 14, 28));
+            c.fillCircle(ix, iy - 1, 9, C_RED);
+            c.drawCircle(ix, iy - 1, 9, C_GOLD);
+            c.fillRect(ix - 5, iy, 11, 2, C_GOLD);
+            c.fillTriangle(ix - 5, iy, ix - 5, iy - 4, ix - 1, iy, C_GOLD);
+            c.fillTriangle(ix - 2, iy, ix,     iy - 5, ix + 2, iy, C_GOLD);
+            c.fillTriangle(ix + 1, iy, ix + 5, iy - 4, ix + 5, iy, C_GOLD);
         } else if (i == 6) {
-            c.fillCircle(ix - 2, iy, 10, C_GOLD);
-            c.fillCircle(ix + 3, iy - 3, 8, sel ? C_PANEL_HI : C_PANEL);
-            c.fillCircle(ix + 9, iy - 7, 2, C_CYAN);
+            c.drawFastVLine(ix - 4, iy - 9, 18, C_MINT);
+            c.drawFastVLine(ix + 4, iy - 9, 18, C_MINT);
+            c.drawFastHLine(ix - 9, iy - 4, 18, C_MINT);
+            c.drawFastHLine(ix - 9, iy + 4, 18, C_MINT);
+            drawHeart(c, ix - 7, iy - 7, 3, C_PINK);
+        } else if (i == 7) {
+            c.fillCircle(ix, iy - 2, 9, C_LILAC);
+            c.fillCircle(ix - 3, iy - 4, 2, C_WHITE);
+            c.fillRoundRect(ix - 7, iy + 6, 14, 4, 2, C_GOLD);
+        } else if (i == 8) {
+            c.fillCircle(ix - 2, iy, 9, C_GOLD);
+            c.fillCircle(ix + 3, iy - 3, 7, sel ? C_PANEL_HI : C_PANEL);
+            c.fillCircle(ix + 8, iy - 6, 2, C_CYAN);
         } else {
-            // Trophy icon
-            c.fillRoundRect(ix - 8, iy - 9, 16, 11, 4, C_GOLD);
-            c.fillRect(ix - 2, iy + 2, 4, 6, C_GOLD);
-            c.fillRect(ix - 7, iy + 7, 14, 3, C_GOLD);
+            c.fillRoundRect(ix - 7, iy - 8, 14, 10, 3, C_GOLD);
+            c.fillRect(ix - 2, iy + 2, 4, 5, C_GOLD);
+            c.fillRect(ix - 6, iy + 6, 12, 3, C_GOLD);
         }
 
         c.setTextSize(1);
         c.setTextColor(items[i].col);
-        c.setCursor(x + 38, y + 11);
+        c.setCursor(x + 36, y + 8);
         c.print(items[i].title);
 
         c.setTextColor(C_SILVER);
-        c.setCursor(x + 38, y + 26);
+        c.setCursor(x + 36, y + 23);
         char subBuf[16];
         if (i == 0 && ranking.bestScore(GAME_SNAKE) > 0) {
             snprintf(subBuf, sizeof(subBuf), "#1 %lu", (unsigned long)ranking.bestScore(GAME_SNAKE));
@@ -2106,16 +2132,18 @@ static PcInput handleSerialLine(String cmd, unsigned long now) {
     if (cmd.startsWith("GAME:")) {
         String g = cmd.substring(5);
         g.toUpperCase();
-        if (g == "BUDDY" || g == "ROSTO")  enterBuddyFace();
-        else if (g == "MENU")              enterMenu();
-        else if (g == "SNAKE")             launchMenuIndex(0);
-        else if (g == "PAC")               launchMenuIndex(1);
-        else if (g == "GENIUS")            launchMenuIndex(2);
-        else if (g == "STARS" || g == "ESTRELAS") launchMenuIndex(3);
-        else if (g == "VELHA")             launchMenuIndex(4);
-        else if (g == "ORACLE" || g == "ORACULO") launchMenuIndex(5);
-        else if (g == "ABAJUR")            launchMenuIndex(6);
-        else if (g == "RANKING")           launchMenuIndex(7);
+        if (g == "BUDDY" || g == "ROSTO")          enterBuddyFace();
+        else if (g == "MENU")                      enterMenu();
+        else if (g == "SNAKE")                     launchMenuIndex(0);
+        else if (g == "PAC")                       launchMenuIndex(1);
+        else if (g == "GENIUS")                    launchMenuIndex(2);
+        else if (g == "STARS" || g == "ESTRELAS")  launchMenuIndex(3);
+        else if (g == "CHESS" || g == "XADREZ")    launchMenuIndex(4);
+        else if (g == "CHECKERS" || g == "DAMA")   launchMenuIndex(5);
+        else if (g == "VELHA")                     launchMenuIndex(6);
+        else if (g == "ORACLE" || g == "ORACULO")  launchMenuIndex(7);
+        else if (g == "ABAJUR")                    launchMenuIndex(8);
+        else if (g == "RANKING")                   launchMenuIndex(9);
         Serial.printf("ACK:GAME=%s\n", g.c_str());
         return out;
     }
@@ -2229,6 +2257,12 @@ void loop() {
         else if (res == RES_EXIT_MENU) enterMenu();
     } else if (appMode == MODE_STARS) {
         updateStarsGame(ev, pc, bootPressed, now);
+    } else if (appMode == MODE_CHESS) {
+        GameResult res = chessGame.update(ev, pc, bootPressed, now);
+        if (res == RES_EXIT_MENU) enterMenu();
+    } else if (appMode == MODE_CHECKERS) {
+        GameResult res = checkersGame.update(ev, pc, bootPressed, now);
+        if (res == RES_EXIT_MENU) enterMenu();
     } else if (appMode == MODE_GAMEOVER) {
         handleGameOver(ev, pc, bootPressed);
     } else if (appMode == MODE_RANKING) {
@@ -2259,13 +2293,13 @@ void loop() {
             else if (pc.cmd == KEY_4) { launchMenuIndex(3); }
             else if (pc.cmd == KEY_LEFT)  { menuSel = (menuSel % 2 == 0) ? menuSel + 1 : menuSel - 1; sendSfx("CLICK"); }
             else if (pc.cmd == KEY_RIGHT) { menuSel = (menuSel % 2 == 0) ? menuSel + 1 : menuSel - 1; sendSfx("CLICK"); }
-            else if (pc.cmd == KEY_UP)    { menuSel = (menuSel + 6) % 8; sendSfx("CLICK"); }
-            else if (pc.cmd == KEY_DOWN)  { menuSel = (menuSel + 2) % 8; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_UP)    { menuSel = (menuSel + 8) % 10; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_DOWN)  { menuSel = (menuSel + 2) % 10; sendSfx("CLICK"); }
             else if (pc.cmd == KEY_OK)    { launchMenuIndex(menuSel); }
 
-            if (ev.tapped && ev.tapY >= 40 && ev.tapY < DOCK_Y - 4) {
+            if (ev.tapped && ev.tapY >= 38 && ev.tapY < DOCK_Y - 2) {
                 int col = constrain((ev.tapX - 6) / 116, 0, 1);
-                int row = constrain((ev.tapY - 41) / 53, 0, 3);
+                int row = constrain((ev.tapY - 38) / 44, 0, 4);
                 launchMenuIndex(row * 2 + col);
             }
         } else if (appMode == MODE_VELHA) {
@@ -2460,6 +2494,8 @@ void loop() {
         else if (appMode == MODE_PAC)      { pacGame.render(*fb, now); }
         else if (appMode == MODE_GENIUS)   { geniusGame.render(*fb, now); }
         else if (appMode == MODE_STARS)    { renderStarsFrame(*fb, now); }
+        else if (appMode == MODE_CHESS)    { chessGame.render(*fb, now); }
+        else if (appMode == MODE_CHECKERS) { checkersGame.render(*fb, now); }
         else if (appMode == MODE_VELHA)    { renderVelhaFrame(*fb, now); }
         else if (appMode == MODE_ORACLE)   { renderOracleFrame(*fb, now); }
         else if (appMode == MODE_ABAJUR)   { renderAbajurFrame(*fb, now); }

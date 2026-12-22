@@ -572,6 +572,8 @@ HTML_PAGE = """<!DOCTYPE html>
         <button class="game-btn" style="border-color:#ffe028" onclick="launchGame('PAC')">👻 Pac-Neon</button>
         <button class="game-btn" style="border-color:#eb32ff" onclick="launchGame('GENIUS')">🎵 Genius</button>
         <button class="game-btn" style="border-color:#ffd746" onclick="launchGame('STARS')">⭐ Estrelas</button>
+        <button class="game-btn" style="border-color:#f8f2e0" onclick="launchGame('CHESS')">♟️ Xadrez</button>
+        <button class="game-btn" style="border-color:#ff3750" onclick="launchGame('CHECKERS')">🔴 Dama</button>
         <button class="game-btn" style="border-color:#55f5aa" onclick="launchGame('VELHA')">⭕ Velha</button>
         <button class="game-btn" style="border-color:#c87dff" onclick="launchGame('ORACLE')">🔮 Oráculo</button>
         <button class="game-btn" style="border-color:#2df0ff" onclick="launchGame('ABAJUR')">🌙 Abajur</button>
@@ -766,11 +768,13 @@ function updateStateUI(mode, score, meta) {
   gameState = mode || 'BUDDY';
   const labels = {
     BUDDY: 'TELA: ROSTO DA BUDDY',
-    MENU: 'TELA: MENU DE JOGOS (2x4)',
+    MENU: 'TELA: MENU DE JOGOS (2x5)',
     SNAKE: 'JOGANDO: NEON SNAKE (TAM ' + meta + ')',
     PAC: 'JOGANDO: PAC-NEON (FASE ' + meta + ')',
     GENIUS: 'JOGANDO: GENIUS (NIVEL ' + meta + ')',
     STARS: 'JOGANDO: ESTRELAS (VIDAS ' + meta + ')',
+    CHESS: 'XADREZ MEDIEVAL (' + (meta === 1 ? '1P vs Buddy' : (meta === 2 ? '2 Jogadores' : 'Escolha Modo')) + ')',
+    CHECKERS: 'DAMA BRASILEIRA (B ' + score + ' x ' + meta + ' V)',
     VELHA: 'JOGANDO: VELHA (' + score + ' x ' + meta + ')',
     ORACLE: 'TELA: CRISTAL MAGICO',
     ABAJUR: 'TELA: ABAJUR ESTRELADO',
@@ -779,7 +783,7 @@ function updateStateUI(mode, score, meta) {
     RANKING: 'HALL DA FAMA TOP 5',
   };
   arcMode.textContent = labels[gameState] || ('TELA: ' + gameState);
-  arcScore.textContent = (gameState === 'VELHA') ? (score + ' x ' + meta) : ('PTS: ' + score);
+  arcScore.textContent = (gameState === 'VELHA' || gameState === 'CHECKERS') ? (score + ' x ' + meta) : (gameState === 'CHESS' ? ('JOGADA #' + score) : ('PTS: ' + score));
   iniBox.classList.toggle('hidden', gameState !== 'GAMEOVER');
   syncBgm();
 }
