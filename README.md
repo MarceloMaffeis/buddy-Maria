@@ -1,37 +1,37 @@
-# 🌸 Buddy da Maria Clara (ESP32-S3 + Tela 2.8" TFT + Chat IA)
+# 🌸 Buddy da Maria Clara v5.0 Arcade Edition (ESP32-S3 + TFT 2.8" + Chat IA + Arcade)
 
-Amiguinho virtual estilo **Mangá / Kawaii** rodando a **30 FPS sem piscar** (com duplo *framebuffer* na PSRAM de 8 MB) no **ESP32-S3 N16R8**, com gestos por toque na tela, acessórios mangá, lousinha de desenho, minijogos, modo abajur e integração com **IA local (Ollama)** ou **Raspberry Pi 4**.
+Amiguinha virtual estilo **Mangá / Kawaii** rodando a **~33 FPS sem piscar** (framebuffer tela cheia `240×320` na PSRAM de 8 MB) no **ESP32-S3 N16R8**, agora unificada com um **Console Arcade 8-Bit completo**, controle por **toque, teclado do PC ou celular**, **som 8-bit chiptune em tempo real** e **Chat IA com voz** no **Windows (Ollama)** ou **Raspberry Pi 4 (Ollama / Gemini + Celular)**.
 
 ---
 
-## ✨ Recursos da v4.0 Deluxe
+## ✨ Recursos da v5.0 Arcade Edition
 
-* **Rostinho Mangá Interativo (30 FPS na PSRAM):**
+* **Rostinho Mangá Interativo (33 FPS na PSRAM):**
   * 👆 **Arrastar para CIMA:** Pulinho animado (`Uhuuu!`) com olhos de estrela `★ ★`
   * 👇 **Arrastar para BAIXO:** Cafuné com olhinhos em arco feliz `^ ^` e chuva de corações
   * 👈👉 **Arrastar para o LADO:** Piscadinha mangá + troca entre **7 acessórios** (*Clássico, Gatinho 🐱, Lacinho 🎀, Coroinha 👑, Coelhinho 🐰, Óculos de Estrela ⭐, Flor Sakura 🌸*)
   * ✌️ **Dois toques rápidos:** Beijinho com coração gigante subindo na tela
   * 🤗 **Segurar o dedo no rosto:** Carinha envergonhada (`> /// <`)
   * 🌀 **Desenhar círculos no rosto:** Olhinhos em espiral girando (`@ @`)
-* **4 Botões na barra inferior:**
-  * 🍓 **`COMER`** — Cardápio rotativo com 4 docinhos (*Morango, Cupcake Rosa, Sorvete de Menta e Bolinho Estrela*)
-  * 💖 **`COR`** — 5 temas (*Rosa, Verde, Ciano, Lilás e Sol*) sincronizados com o **LED RGB (`GPIO 48`)**
-  * ⭐ **`MENU`** — 6 atividades interativas:
-    1. **Pegue as Estrelas** (com recorde salvo)
-    2. **Lousinha Mágica de Desenho** (6 cores + carimbos ❤️ e ⭐)
-    3. **Jogo da Velha contra o Buddy** (`♥` vs `★`)
-    4. **Memória das Cores (*Simon*)** sincronizada com o LED RGB
-    5. **Cristal das Respostas Mágicas** (Oráculo sim/não)
-    6. **Abajur Céu Estrelado** (estrelas cadentes + luz noturna RGB)
-  * 🌙 **`SONO`** — Modo sonequinha com `Zzz` e LED suave
-* **Memória Persistente (NVS):** salva automaticamente cor favorita, acessório, nível de amizade (`Nv.`) e recordes — pode desligar e ligar na tomada quando quiser!
-* **Chat IA Local (USB + Ollama):** conversa por texto com balãozinho de fala estilo mangá na tela 2.8", além de modo **Recadinho Mágico** direto para a tela.
+* **Menu 2×4 de Jogos e Atividades (`JOGOS`):**
+  1. 🐍 **NEON SNAKE (Tela cheia):** Cobrinha interpolada com modo **Portal** ou **Parede**, Estrela Dourada bônus (+50) e power-ups (*2X Fever*, *Slow-Mo* e *Shrink*).
+  2. 👻 **PAC-NEON (Tela cheia):** Labirinto 15×16 com túnel warp, 4 fantasmas com IA distinta, Power Pellets, combo de pontos, frutas bônus e múltiplas fases.
+  3. 🎵 **GENIUS (Sequência Musical):** 4 quadrantes luminosos sincronizados com o **LED RGB (`GPIO 48`)**, **4 notas musicais reais**, velocidade progressiva, controle por toque ou teclas `1/2/3/4`/setas e recorde no Ranking.
+  4. ⭐ **Pegue as Estrelas (Arcade):** 3 vidas, estrelas/corações caindo, cestinha controlável por toque ou teclado (`←`/`→`) e recorde no Ranking.
+  5. ⭕ **Jogo da Velha (`♥` vs `★`):** Placar de vitórias, toque ou cursor por teclado.
+  6. 🔮 **Cristal das Respostas Mágicas (Oráculo):** Consulte por toque ou `Enter`.
+  7. 🌙 **Abajur Céu Estrelado:** Estrelas cadentes + luz noturna RGB com 4 paletas.
+  8. 🏆 **Hall da Fama Top 5:** Ranking persistente na NVS com seletor de 3 iniciais para **Snake, Pac-Neon, Genius e Estrelas**.
+* **Painel Web Unificado (PC, Raspberry Pi 4 e Celular):**
+  * **Aba `✨ Chat IA`:** conversa com voz infantil/kawaii (`edge-tts`, 4 estilos), microfone e balão de fala na tela 2.8".
+  * **Aba `💌 Recadinho`:** envia recados diretos com expressão escolhida e voz.
+  * **Aba `🎮 Jogos & Teclado`:** abre qualquer jogo com 1 clique, exibe placar ao vivo, captura o **teclado** (`Setas`/`WASD`, `1-4` no Genius, `Enter`/`Espaço`, `P`/`ESC`, `M`, `A-Z` nas iniciais), traz **D-Pad + pads Genius touch para celular** e toca **efeitos sonoros 8-bit chiptune + notas do Genius + música de fundo** via Web Audio em tempo real!
 
 ---
 
 ## 🔧 Hardware e Pinagem Confirmada
 
-* **Placa:** `UICPAL ESP32-S3-N16R8` (16 MB Flash QIO + 8 MB PSRAM OPI, 42 pinos nos soquetes **pretos** da expansão)
+* **Placa:** `UICPAL ESP32-S3-N16R8` (16 MB Flash QIO + 8 MB PSRAM OPI)
 * **Expansão:** `Goouuu ESP32-S3扩展板 V1.3`
 * **Display:** `2.8" TFT SPI 240x320` (`ILI9341` + touch resistivo `XPT2046`)
 * **Porta USB:** `USB2` (ponte CH340, a mais próxima da tela vermelha)
@@ -52,26 +52,19 @@ Amiguinho virtual estilo **Mangá / Kawaii** rodando a **30 FPS sem piscar** (co
 pio run -t upload
 ```
 
-*(Ajuste `upload_port` em `platformio.ini` se a porta COM mudar no seu computador.)*
-
 ---
 
-## 💬 Como Usar o Chat IA no Windows (Ollama)
+## 💬🎮 Como Usar no Windows (PC)
 
 1. Conecte o Buddy via cabo USB-C na porta **USB2**.
-2. Certifique-se de que o [Ollama](https://ollama.com) está rodando com um modelo instalado (ex.: `llama3:latest` ou `gemma4:12b`).
-3. Execute:
-   ```bash
-   python buddy_chat.py --open
-   ```
-   Ou dê dois cliques em `Abrir_Chat_Buddy.bat` e acesse **http://127.0.0.1:8765**.
+2. Dê dois cliques em `Abrir_Chat_Buddy.bat` (inicia o Ollama automaticamente se necessário e abre **http://127.0.0.1:8765**).
+3. Use a aba **`✨ Chat IA`** para conversar ou **`🎮 Jogos & Teclado`** para jogar com teclado e som 8-bit!
 
 ---
 
-## 🍓 Como Rodar no Raspberry Pi 4 (com acesso pelo celular + voz!)
+## 🍓 Como Instalar ou Atualizar no Raspberry Pi 4 (Celular + Pi)
 
-No terminal do Raspberry Pi OS (64-bit), basta rodar:
-
+**Primeira instalação:**
 ```bash
 git clone https://github.com/MarceloMaffeis/buddy-Maria.git
 cd buddy-Maria/raspberry_pi
@@ -80,5 +73,11 @@ chmod +x instalar_pi.sh
 sudo reboot
 ```
 
-Depois conecte o ESP32-S3 (porta `USB2`) na USB do Raspberry Pi e abra `http://IP_DO_PI:8765` no celular.  
-Veja todos os detalhes e dicas em [`raspberry_pi/GUIA_RASPBERRY_PI.md`](raspberry_pi/GUIA_RASPBERRY_PI.md).
+**Para atualizar um Raspberry Pi que já tinha a v4.0:**
+```bash
+cd ~/buddy-Maria
+git pull
+sudo systemctl restart buddy-maria-clara
+```
+
+Depois abra **`http://IP_DO_PI:8765`** no celular ou navegador do Pi!

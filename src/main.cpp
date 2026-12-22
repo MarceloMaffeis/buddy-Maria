@@ -1,49 +1,14 @@
 #include <Arduino.h>
-#include <SPI.h>
 #include <Preferences.h>
 #include <math.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_ILI9341.h>
-#include <XPT2046_Touchscreen.h>
 
-// ===== Confirmed Hardware Pins (Goouuu ESP32-S3 V1.3 + UICPAL N16R8) =====
-static constexpr int PIN_TFT_CS   = 14;
-static constexpr int PIN_TFT_RST  = 21;
-static constexpr int PIN_TFT_DC   = 47;
-static constexpr int PIN_TFT_MOSI = 45;
-static constexpr int PIN_TFT_SCK  = 3;
-static constexpr int PIN_TFT_MISO = 46;
+#include "arcade_hw.h"
+#include "arcade_ranking.h"
+#include "game_snake.h"
+#include "game_pac.h"
+#include "game_genius.h"
 
-static constexpr int PIN_T_CS   = 1;
-static constexpr int PIN_T_CLK  = 42;
-static constexpr int PIN_T_DIN  = 2;
-static constexpr int PIN_T_DO   = 41;
-
-static constexpr int PIN_BOOT   = 0;
-static constexpr int PIN_RGB    = 48;
-
-// ===== Screen Layout (Portrait 240x320) =====
-static constexpr int SCREEN_W = 240;
-static constexpr int SCREEN_H = 320;
-static constexpr int TOP_H    = 26;
-static constexpr int CANVAS_Y = 26;
-static constexpr int CANVAS_H = 228;
-static constexpr int DOCK_Y   = 256;
-static constexpr int DOCK_H   = 62;
-
-SPIClass tftSPI(HSPI);
-Adafruit_ILI9341 tft(&tftSPI, PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_RST);
-XPT2046_Touchscreen ts(PIN_T_CS);
-GFXcanvas16* canvas = nullptr;      // Main 240x228 zero-flicker framebuffer (PSRAM)
-GFXcanvas16* drawCanvas = nullptr;  // Persistent 240x196 drawing pad (PSRAM)
-Preferences prefs;
-
-// ===== RGB565 Helper =====
-static constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
-    return ((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (b >> 3);
-}
-
-// ===== Color Themes =====
+// ===== Buddy Color Themes =====
 struct Theme {
     const char* name;
     uint16_t eyeMain;
@@ -69,21 +34,7 @@ static constexpr Theme THEMES[] = {
 };
 static constexpr uint8_t NUM_THEMES = sizeof(THEMES) / sizeof(THEMES[0]);
 
-static constexpr uint16_t C_BLACK   = 0x0000;
-static constexpr uint16_t C_WHITE   = 0xFFFF;
-static constexpr uint16_t C_PINK    = rgb565(255, 105, 180);
-static constexpr uint16_t C_HOTPINK = rgb565(255,  55, 140);
-static constexpr uint16_t C_MINT    = rgb565( 85, 245, 170);
-static constexpr uint16_t C_GOLD    = rgb565(255, 215,  70);
-static constexpr uint16_t C_CYAN    = rgb565(100, 235, 255);
-static constexpr uint16_t C_LILAC   = rgb565(200, 125, 255);
-static constexpr uint16_t C_RED     = rgb565(255,  70,  95);
-static constexpr uint16_t C_BROWN   = rgb565(180, 115,  65);
-static constexpr uint16_t C_DOCKBG  = rgb565( 16,  14,  22);
-static constexpr uint16_t C_BTN_BG  = rgb565( 30,  26,  42);
-static constexpr uint16_t C_BUBBLE  = rgb565( 22,  16,  34);
-
-// ===== Buddy State, Accessories & App Modes =====
+// ===== Buddy State, Accessories & Unified App Modes =====
 enum Mood : uint8_t {
     MOOD_WELCOME = 0,
     MOOD_IDLE,
@@ -133,34 +84,64 @@ static constexpr const char* FOOD_NAMES[] = {
 enum AppMode : uint8_t {
     MODE_BUDDY = 0,
     MODE_MENU,
-    MODE_GAME_STARS,
-    MODE_DRAW,
-    MODE_TICTACTOE,
-    MODE_MEMORY,
+    MODE_SNAKE,
+    MODE_PAC,
+    MODE_GENIUS,
+    MODE_STARS,
+    MODE_VELHA,
     MODE_ORACLE,
-    MODE_NIGHTLIGHT,
+    MODE_ABAJUR,
+    MODE_GAMEOVER,
+    MODE_RANKING,
 };
 
+static Preferences prefs;
 static AppMode appMode = MODE_BUDDY;
 static Mood mood = MOOD_WELCOME;
 static unsigned long moodStartMs = 0;
 static unsigned long moodUntilMs = 0;
 static unsigned long lastInteractionMs = 0;
 
-static uint8_t themeIdx = 0;
-static uint8_t accIdx = ACC_CAT_EARS;
-static uint8_t foodIdx = 0;
+static uint8_t  themeIdx = 0;
+static uint8_t  accIdx = ACC_CAT_EARS;
+static uint8_t  foodIdx = 0;
 static uint32_t lovePoints = 1;
 static uint32_t bestStarScore = 0;
 static uint32_t bestMemScore = 0;
-static int hunger = 85;
-static bool winkRightEye = true;
+static int      hunger = 85;
+static bool     winkRightEye = true;
 
-// Short toast caption
-static char toastText[28] = "";
+// Arcade games
+static SnakeGame  snakeGame;
+static PacGame    pacGame;
+static GeniusGame geniusGame;
+
+// 2x4 Menu selection (0..7)
+static int menuSel = 0;
+
+// Game Over & 3-Letter Initials Picker
+static GameId   lastGame = GAME_SNAKE;
+static uint32_t lastScore = 0;
+static uint16_t lastMeta = 0;
+static bool     isNewRecord = false;
+static bool     recordSaved = false;
+static int      savedRankPos = -1;
+static char     editInitials[4] = "MCR";
+static int      editCursor = 0;
+
+// Ranking screen
+static GameId   rankTab = GAME_SNAKE;
+static bool     confirmReset = false;
+
+// Menu starfield background
+struct BgStar { float x, y, spd; uint16_t col; };
+static constexpr int NUM_BG_STARS = 22;
+static BgStar bgStars[NUM_BG_STARS];
+
+// Toast caption & Manga Speech Bubble
+static char toastText[32] = "";
 static unsigned long toastUntilMs = 0;
 
-// ===== Manga Speech Bubble (USB AI Chat & Dad Messages) =====
 static constexpr int MAX_SPEECH_LINES = 24;
 static constexpr int MAX_CHARS_PER_LINE = 34;
 static constexpr int LINES_PER_PAGE = 4;
@@ -172,7 +153,7 @@ static bool speechActive = false;
 static unsigned long speechUntilMs = 0;
 static String serialLineBuf;
 
-// Eye animation state
+// Eye & Eating animation
 static float eyeX = 0.0f, eyeY = 0.0f;
 static float targetEyeX = 0.0f, targetEyeY = 0.0f;
 static float blinkAmount = 0.0f;
@@ -180,12 +161,10 @@ static unsigned long nextBlinkMs = 2000;
 static unsigned long nextGazeMs = 2500;
 static bool blinkingClosing = false;
 static bool isBlinking = false;
-
-// Eating animation
 static float foodY = 0.0f;
 static int eatStep = 0;
 
-// Particles
+// Buddy Particles (hearts, stars, Zzz, big kiss heart)
 struct Particle {
     bool active;
     uint8_t kind; // 0=heart, 1=star, 2=Zzz, 3=big_kiss_heart
@@ -198,48 +177,34 @@ struct Particle {
 static constexpr int MAX_PARTICLES = 28;
 static Particle particles[MAX_PARTICLES];
 
-// ===== Activity 1: Pegue as Estrelas =====
-struct GameItem {
+// ===== Activity 4: Pegue as Estrelas (Upgraded: 3 lives + keyboard basket + touch + ranking!) =====
+struct StarItem {
     bool active;
-    uint8_t kind;
+    uint8_t kind; // 0=mint(+1), 1=pink heart(+2), 2=gold star(+3)
     float x, y, vy, wobblePhase;
     uint16_t color;
     int radius;
 };
-static constexpr int MAX_GAME_ITEMS = 7;
-static GameItem gameItems[MAX_GAME_ITEMS];
-static int starScore = 0;
-static unsigned long nextSpawnMs = 0;
+static constexpr int MAX_STAR_ITEMS = 8;
+static StarItem starItems[MAX_STAR_ITEMS];
+static uint32_t starScore = 0;
+static uint16_t starCaught = 0;
+static int      starLives = 3;
+static float    starBasketX = 120.0f;
+static bool     starPaused = false;
+static int      starPauseSel = 0;
+static unsigned long nextStarSpawnMs = 0;
 
-// ===== Activity 2: Lousinha Mágica de Desenho =====
-static constexpr int DRAW_BAR_H = 32;
-static constexpr int DRAW_H = CANVAS_H - DRAW_BAR_H; // 196
-static constexpr uint16_t DRAW_COLORS[] = {C_PINK, C_MINT, C_CYAN, C_GOLD, C_LILAC, C_WHITE};
-static uint8_t drawTool = 0; // 0..5 = brush colors, 6 = heart stamp, 7 = star stamp
-static uint8_t drawColorIdx = 0;
-static bool drawPrevValid = false;
-static int drawPrevX = 0, drawPrevY = 0;
-static bool drewAnything = false;
-
-// ===== Activity 3: Jogo da Velha (Maria Clara = 1 Heart, Buddy = 2 Star) =====
+// ===== Activity 5: Jogo da Velha (Upgraded: Score + Keyboard Cursor + Touch + SFX!) =====
 static uint8_t tttBoard[9];
 static uint8_t tttWinner = 0; // 0=playing, 1=Maria Clara, 2=Buddy, 3=Empate
-static bool tttBuddyTurn = false;
+static bool    tttBuddyTurn = false;
 static unsigned long tttBuddyThinkMs = 0;
+static int     tttCursor = 4;
+static int     tttWinsUser = 0;
+static int     tttWinsBuddy = 0;
 
-// ===== Activity 4: Memória das Cores (Simon + RGB LED!) =====
-static constexpr int MAX_MEM_SEQ = 32;
-static uint8_t memSeq[MAX_MEM_SEQ];
-static int memLen = 0;
-static int memShowIdx = 0;
-static int memInputIdx = 0;
-static uint8_t memPhase = 0; // 0=show_on, 1=show_off, 2=player_input, 3=success_pause, 4=fail
-static int memLitPad = -1;
-static unsigned long memTimerMs = 0;
-static constexpr uint16_t MEM_COLS[4] = {C_PINK, C_MINT, C_CYAN, C_GOLD};
-static constexpr uint8_t  MEM_LED[4][3] = {{36, 6, 20}, {6, 36, 16}, {6, 26, 36}, {36, 26, 4}};
-
-// ===== Activity 5: Cristal das Respostas Mágicas (Oráculo) =====
+// ===== Activity 6: Cristal das Respostas Magicas (Oraculo) =====
 static constexpr const char* ORACLE_ANSWERS[] = {
     "Com certeza! :3",
     "Siiim! Muito! <3",
@@ -255,12 +220,12 @@ static constexpr const char* ORACLE_ANSWERS[] = {
     "So com um abracinho!"
 };
 static constexpr int NUM_ORACLE = sizeof(ORACLE_ANSWERS) / sizeof(ORACLE_ANSWERS[0]);
-static int oracleState = 0; // 0=ready, 1=shaking, 2=revealed
+static int oracleState = 0;
 static int oracleAnsIdx = 0;
 static unsigned long oracleUntilMs = 0;
 
-// ===== Activity 6: Modo Abajur / Céu Estrelado =====
-static uint8_t nightPalette = 0; // 0=Rosa, 1=Verde Menta, 2=Lilas, 3=Arco-iris
+// ===== Activity 7: Abajur / Ceu Estrelado =====
+static uint8_t nightPalette = 0;
 static constexpr const char* NIGHT_NAMES[] = {"Rosa Suave", "Verde Menta", "Lilas Sonho", "Arco-Iris"};
 struct NightStar { float x, y; uint8_t phase; uint8_t size; };
 static NightStar nightStars[24];
@@ -268,7 +233,7 @@ static float shootX = -50, shootY = 0, shootVx = 0, shootVy = 0;
 static bool shootActive = false;
 static unsigned long nextShootMs = 2000;
 
-// Touch & Gesture recognizer state
+// Buddy Face Touch Gesture State
 static bool strokeActive = false;
 static bool strokeConsumed = false;
 static unsigned long strokeStartMs = 0;
@@ -284,10 +249,59 @@ static unsigned long lastBtnMs = 0;
 static int pressedBtn = -1;
 static unsigned long pressedBtnUntilMs = 0;
 
-static bool topBarDirty = true;
-static bool dockDirty = true;
 static bool prefsDirty = false;
 static unsigned long lastPrefsSaveMs = 0;
+
+// ===== Helpers =====
+static void initBgStars() {
+    const uint16_t cols[4] = { C_CYAN, C_PINK, C_GOLD, C_WHITE };
+    for (int i = 0; i < NUM_BG_STARS; ++i) {
+        bgStars[i] = { (float)random(0, SCREEN_W), (float)random(0, SCREEN_H),
+                       0.35f + random(0, 12) * 0.11f, cols[i % 4] };
+    }
+}
+
+static void drawBgStarfield(GFXcanvas16& c, int y0 = 0, int h = SCREEN_H) {
+    c.fillRect(0, y0, SCREEN_W, h, C_BG);
+    for (int i = 0; i < NUM_BG_STARS; ++i) {
+        bgStars[i].y += bgStars[i].spd;
+        if (bgStars[i].y >= SCREEN_H) {
+            bgStars[i].y = 0;
+            bgStars[i].x = random(0, SCREEN_W);
+        }
+        if ((int)bgStars[i].y >= y0 && (int)bgStars[i].y < y0 + h - 2) {
+            c.fillRect((int)bgStars[i].x, (int)bgStars[i].y, 2, 2, bgStars[i].col);
+        }
+    }
+}
+
+static const char* modeNameStr(AppMode m) {
+    switch (m) {
+        case MODE_BUDDY:    return "BUDDY";
+        case MODE_MENU:     return "MENU";
+        case MODE_SNAKE:    return snakeGame.paused ? "PAUSE" : "SNAKE";
+        case MODE_PAC:      return pacGame.paused ? "PAUSE" : "PAC";
+        case MODE_GENIUS:   return geniusGame.paused ? "PAUSE" : "GENIUS";
+        case MODE_STARS:    return starPaused ? "PAUSE" : "STARS";
+        case MODE_VELHA:    return "VELHA";
+        case MODE_ORACLE:   return "ORACLE";
+        case MODE_ABAJUR:   return "ABAJUR";
+        case MODE_GAMEOVER: return "GAMEOVER";
+        case MODE_RANKING:  return "RANKING";
+    }
+    return "BUDDY";
+}
+
+static void broadcastCurrentState() {
+    if (appMode == MODE_SNAKE)       sendStateTelemetry(snakeGame.paused ? "PAUSE" : "SNAKE", snakeGame.score, (uint16_t)snakeGame.len);
+    else if (appMode == MODE_PAC)    sendStateTelemetry(pacGame.paused ? "PAUSE" : "PAC", pacGame.score, (uint16_t)pacGame.stage);
+    else if (appMode == MODE_GENIUS) sendStateTelemetry(geniusGame.paused ? "PAUSE" : "GENIUS", geniusGame.score, (uint16_t)geniusGame.seqLen);
+    else if (appMode == MODE_STARS)  sendStateTelemetry(starPaused ? "PAUSE" : "STARS", starScore, (uint16_t)starLives);
+    else if (appMode == MODE_GAMEOVER) sendStateTelemetry("GAMEOVER", lastScore, lastMeta);
+    else if (appMode == MODE_VELHA)  sendStateTelemetry("VELHA", (uint32_t)tttWinsUser, (uint16_t)tttWinsBuddy);
+    else if (appMode == MODE_BUDDY)  sendStateTelemetry("BUDDY", lovePoints, (uint16_t)themeIdx);
+    else                             sendStateTelemetry(modeNameStr(appMode), 0, 0);
+}
 
 // ===== UTF-8 Portuguese -> CP437 =====
 static String utf8ToCp437(const String& in) {
@@ -304,18 +318,18 @@ static String utf8ToCp437(const String& in) {
             uint8_t n = (uint8_t)in[i + 1];
             char mapped = ' ';
             switch (n) {
-                case 0xA1: mapped = (char)0xA0; break; // á
-                case 0xA0: mapped = (char)0x85; break; // à
-                case 0xA2: mapped = (char)0x83; break; // â
-                case 0xA3: mapped = 'a';        break; // ã
-                case 0xA9: mapped = (char)0x82; break; // é
-                case 0xAA: mapped = (char)0x88; break; // ê
-                case 0xAD: mapped = (char)0xA1; break; // í
-                case 0xB3: mapped = (char)0xA2; break; // ó
-                case 0xB4: mapped = (char)0x93; break; // ô
-                case 0xB5: mapped = 'o';        break; // õ
-                case 0xBA: mapped = (char)0xA3; break; // ú
-                case 0xA7: mapped = (char)0x87; break; // ç
+                case 0xA1: mapped = (char)0xA0; break;
+                case 0xA0: mapped = (char)0x85; break;
+                case 0xA2: mapped = (char)0x83; break;
+                case 0xA3: mapped = 'a';        break;
+                case 0xA9: mapped = (char)0x82; break;
+                case 0xAA: mapped = (char)0x88; break;
+                case 0xAD: mapped = (char)0xA1; break;
+                case 0xB3: mapped = (char)0xA2; break;
+                case 0xB4: mapped = (char)0x93; break;
+                case 0xB5: mapped = 'o';        break;
+                case 0xBA: mapped = (char)0xA3; break;
+                case 0xA7: mapped = (char)0x87; break;
                 case 0x81: case 0x80: case 0x82: case 0x83: mapped = 'A'; break;
                 case 0x89: mapped = (char)0x90; break;
                 case 0x8A: mapped = 'E'; break;
@@ -367,23 +381,28 @@ static void setSpeechText(const String& rawUtf8) {
     }
 }
 
-// ===== Utility Drawing =====
 static void showToast(const char* msg, unsigned long durationMs = 1500) {
     snprintf(toastText, sizeof(toastText), "%s", msg);
     toastUntilMs = millis() + durationMs;
 }
 
+static void addLove(int amount) {
+    lovePoints += amount;
+    prefsDirty = true;
+}
+
+static void setMood(Mood m, unsigned long durationMs) {
+    mood = m;
+    moodStartMs = millis();
+    moodUntilMs = (durationMs > 0) ? (moodStartMs + durationMs) : 0;
+}
+
+// ===== Utility Shapes =====
 static void drawHeart(GFXcanvas16& c, int cx, int cy, int r, uint16_t col) {
     if (r < 2) r = 2;
     c.fillCircle(cx - r / 2, cy - r / 3, r / 2 + 1, col);
     c.fillCircle(cx + r / 2, cy - r / 3, r / 2 + 1, col);
     c.fillTriangle(cx - r - 1, cy - r / 6, cx + r + 1, cy - r / 6, cx, cy + r + 1, col);
-}
-
-static void drawHeartTFT(int cx, int cy, int r, uint16_t col) {
-    tft.fillCircle(cx - r / 2, cy - r / 3, r / 2 + 1, col);
-    tft.fillCircle(cx + r / 2, cy - r / 3, r / 2 + 1, col);
-    tft.fillTriangle(cx - r - 1, cy - r / 6, cx + r + 1, cy - r / 6, cx, cy + r + 1, col);
 }
 
 static void drawSparkleStar(GFXcanvas16& c, int cx, int cy, int r, uint16_t col) {
@@ -406,17 +425,6 @@ static void drawFilledEllipse(GFXcanvas16& c, int cx, int cy, int rx, int ry, ui
     }
 }
 
-static void drawThickLine(GFXcanvas16& c, int x0, int y0, int x1, int y1, int radius, uint16_t col) {
-    int dx = abs(x1 - x0), dy = abs(y1 - y0);
-    int steps = max(1, max(dx, dy) / 2);
-    for (int i = 0; i <= steps; i++) {
-        int x = x0 + (x1 - x0) * i / steps;
-        int y = y0 + (y1 - y0) * i / steps;
-        c.fillCircle(x, y, radius, col);
-    }
-}
-
-// ===== 4 Cute Treats! =====
 static void drawFood(GFXcanvas16& c, int cx, int cy, uint8_t kind) {
     if (kind == FOOD_STRAWBERRY) {
         int s = 13;
@@ -426,7 +434,6 @@ static void drawFood(GFXcanvas16& c, int cx, int cy, uint8_t kind) {
         c.fillTriangle(cx - s / 2, cy - s / 2 - 2, cx + s / 2, cy - s / 2 - 2, cx, cy - s - 3, C_MINT);
         c.drawPixel(cx - 3, cy, C_GOLD); c.drawPixel(cx + 3, cy, C_GOLD); c.drawPixel(cx, cy + 4, C_GOLD);
     } else if (kind == FOOD_CUPCAKE) {
-        // Pink frosting + wrapper + cherry!
         c.fillTriangle(cx - 12, cy + 2, cx + 12, cy + 2, cx + 8, cy + 15, C_BROWN);
         c.fillTriangle(cx - 12, cy + 2, cx - 8, cy + 15, cx + 8, cy + 15, C_BROWN);
         c.fillCircle(cx - 6, cy - 1, 7, C_PINK);
@@ -435,7 +442,6 @@ static void drawFood(GFXcanvas16& c, int cx, int cy, uint8_t kind) {
         c.fillCircle(cx, cy - 14, 4, C_RED);
         c.drawPixel(cx - 1, cy - 15, C_WHITE);
     } else if (kind == FOOD_ICECREAM) {
-        // Mint ice cream cone!
         c.fillTriangle(cx - 10, cy + 1, cx + 10, cy + 1, cx, cy + 18, C_GOLD);
         c.fillCircle(cx, cy - 3, 10, C_MINT);
         c.fillCircle(cx - 6, cy - 1, 6, C_MINT);
@@ -443,7 +449,6 @@ static void drawFood(GFXcanvas16& c, int cx, int cy, uint8_t kind) {
         c.fillCircle(cx - 3, cy - 7, 2, C_WHITE);
         c.fillCircle(cx + 3, cy - 4, 2, C_PINK);
     } else {
-        // Golden Star Cake!
         c.fillRoundRect(cx - 13, cy - 4, 26, 16, 5, C_GOLD);
         c.fillRoundRect(cx - 13, cy - 6, 26, 7, 4, C_PINK);
         drawSparkleStar(c, cx, cy - 11, 6, C_GOLD);
@@ -480,22 +485,9 @@ static void spawnSparkleBurst(float cx, float cy, int count, uint16_t col) {
     }
 }
 
-static void addLove(int amount) {
-    lovePoints += amount;
-    topBarDirty = true;
-    prefsDirty = true;
-}
-
-static void setMood(Mood m, unsigned long durationMs) {
-    mood = m;
-    moodStartMs = millis();
-    moodUntilMs = (durationMs > 0) ? (moodStartMs + durationMs) : 0;
-    if (m == MOOD_SLEEP) dockDirty = true;
-}
-
-// ===== 7 Manga Head Accessories! =====
+// ===== 7 Manga Accessories =====
 static void drawAccessory(GFXcanvas16& c, int offsetX, int offsetY, const Theme& th, bool compact) {
-    int y = (compact ? 26 : 44) + offsetY;
+    int y = CANVAS_Y + (compact ? 26 : 44) + offsetY;
     if (accIdx == ACC_CAT_EARS) {
         int h = compact ? 18 : 28;
         c.fillTriangle(34 + offsetX, y + 4, 52 + offsetX, y - h, 78 + offsetX, y + 1, th.eyeMain);
@@ -526,19 +518,15 @@ static void drawAccessory(GFXcanvas16& c, int offsetX, int offsetY, const Theme&
         c.fillCircle(cx + 20, cy - ch + 4, 2, C_MINT);
         c.fillCircle(cx, cy + 1, 2, C_HOTPINK);
     } else if (accIdx == ACC_BUNNY) {
-        // Tall cute manga bunny ears!
         int bh = compact ? 18 : 28;
         drawFilledEllipse(c, 74 + offsetX, y - bh / 2, 11, bh, C_WHITE);
         drawFilledEllipse(c, 74 + offsetX, y - bh / 2 + 2, 5, bh - 7, C_PINK);
         drawFilledEllipse(c, 166 + offsetX, y - bh / 2, 11, bh, C_WHITE);
         drawFilledEllipse(c, 166 + offsetX, y - bh / 2 + 2, 5, bh - 7, C_PINK);
     } else if (accIdx == ACC_SAKURA) {
-        // Cute 5-petal Sakura blossom + mint leaves on top-left!
         int fx = 52 + offsetX, fy = y - 6;
-        // Mint leaves
         drawFilledEllipse(c, fx + 15, fy + 8, 9, 4, C_MINT);
         drawFilledEllipse(c, fx - 14, fy + 9, 8, 4, C_MINT);
-        // 5 pink petals
         for (int p = 0; p < 5; p++) {
             float a = p * 1.2566f - 0.3f;
             int px = fx + (int)(cosf(a) * 10.0f);
@@ -552,12 +540,10 @@ static void drawAccessory(GFXcanvas16& c, int offsetX, int offsetY, const Theme&
 
 static void drawStarGlasses(GFXcanvas16& c, int lx, int rx, int cy, bool compact) {
     int r = compact ? 27 : 33;
-    // Stylish anime rim glasses with star corners!
     for (int t = 0; t < 3; t++) {
         c.drawCircle(lx, cy, r - t, C_GOLD);
         c.drawCircle(rx, cy, r - t, C_GOLD);
     }
-    // Bridge & temples
     c.fillRect(lx + r - 2, cy - 2, (rx - lx) - 2 * r + 4, 4, C_GOLD);
     c.fillRect(lx - r - 12, cy - 2, 14, 4, C_GOLD);
     c.fillRect(rx + r - 2, cy - 2, 14, 4, C_GOLD);
@@ -565,38 +551,43 @@ static void drawStarGlasses(GFXcanvas16& c, int lx, int rx, int cy, bool compact
     drawSparkleStar(c, rx + r - 5, cy - r + 8, 6, C_MINT);
 }
 
-// ===== Draw Top Bar & Bottom Touch Dock =====
-static void drawTopBar() {
+// ===== Buddy Top Bar & Bottom Touch Dock (drawn directly into fb!) =====
+static void drawBuddyTopBar(GFXcanvas16& c, unsigned long now) {
     const Theme& th = THEMES[themeIdx];
-    tft.fillRect(0, 0, SCREEN_W, TOP_H, th.topBg);
-    tft.drawFastHLine(0, TOP_H - 1, SCREEN_W, th.eyeDark);
+    c.fillRect(0, 0, SCREEN_W, TOP_H, th.topBg);
+    c.drawFastHLine(0, TOP_H - 1, SCREEN_W, th.eyeDark);
 
-    drawHeartTFT(13, 13, 5, C_PINK);
-    tft.setTextSize(1);
-    tft.setTextColor(C_WHITE);
-    tft.setCursor(24, 9);
-    tft.print("Maria Clara");
+    drawHeart(c, 13, 13, 5, C_PINK);
+    c.setTextSize(1);
+    c.setTextColor(C_WHITE);
+    c.setCursor(24, 9);
+    c.print("Maria Clara");
 
     int level = 1 + (int)(lovePoints / 15);
-    tft.setTextColor(C_GOLD);
-    tft.setCursor(104, 9);
-    tft.printf("Nv.%d", level);
+    c.setTextColor(C_GOLD);
+    c.setCursor(100, 9);
+    c.printf("Nv.%d", level);
 
-    drawHeartTFT(144, 13, 4, th.accent);
-    tft.setTextColor(C_WHITE);
-    tft.setCursor(152, 9);
-    tft.printf("%lu", (unsigned long)lovePoints);
+    drawHeart(c, 138, 13, 4, th.accent);
+    c.setTextColor(C_WHITE);
+    c.setCursor(146, 9);
+    c.printf("%lu", (unsigned long)lovePoints);
 
-    int bx = 192, by = 8, bw = 40, bh = 10;
-    tft.drawRoundRect(bx, by, bw, bh, 3, C_WHITE);
+    if (isPcConnected(now)) {
+        c.fillRoundRect(178, 6, 18, 14, 3, C_DARKGREEN);
+        c.setTextColor(C_LIME);
+        c.setCursor(181, 9);
+        c.print("PC");
+    }
+
+    int bx = 200, by = 8, bw = 34, bh = 10;
+    c.drawRoundRect(bx, by, bw, bh, 3, C_WHITE);
     int fillW = constrain((hunger * (bw - 4)) / 100, 0, bw - 4);
     uint16_t barCol = (hunger > 45) ? C_MINT : (hunger > 20 ? C_GOLD : C_RED);
-    if (fillW > 0) tft.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, 2, barCol);
-
-    topBarDirty = false;
+    if (fillW > 0) c.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, 2, barCol);
 }
 
-static void drawDockButton(int idx, const char* label, uint16_t borderCol, bool highlighted) {
+static void drawDockButton(GFXcanvas16& c, int idx, const char* label, uint16_t borderCol, bool highlighted) {
     int bx = 4 + idx * 59;
     int bw = 55;
     int by = DOCK_Y + 3;
@@ -605,54 +596,48 @@ static void drawDockButton(int idx, const char* label, uint16_t borderCol, bool 
     uint16_t bg = highlighted ? borderCol : C_BTN_BG;
     uint16_t fg = highlighted ? C_BLACK : C_WHITE;
 
-    tft.fillRoundRect(bx, by, bw, bh, 10, bg);
-    tft.drawRoundRect(bx, by, bw, bh, 10, borderCol);
-    tft.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 9, borderCol);
+    c.fillRoundRect(bx, by, bw, bh, 10, bg);
+    c.drawRoundRect(bx, by, bw, bh, 10, borderCol);
+    c.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 9, borderCol);
 
     int cx = bx + bw / 2;
     int iy = by + 21;
 
     if (idx == 0) {
-        tft.fillCircle(cx - 4, iy - 2, 5, C_RED);
-        tft.fillCircle(cx + 4, iy - 2, 5, C_RED);
-        tft.fillTriangle(cx - 9, iy, cx + 9, iy, cx, iy + 11, C_RED);
-        tft.fillTriangle(cx - 5, iy - 7, cx + 5, iy - 7, cx, iy - 12, C_MINT);
-        tft.drawPixel(cx - 2, iy + 1, C_GOLD);
-        tft.drawPixel(cx + 2, iy + 2, C_GOLD);
+        c.fillCircle(cx - 4, iy - 2, 5, C_RED);
+        c.fillCircle(cx + 4, iy - 2, 5, C_RED);
+        c.fillTriangle(cx - 9, iy, cx + 9, iy, cx, iy + 11, C_RED);
+        c.fillTriangle(cx - 5, iy - 7, cx + 5, iy - 7, cx, iy - 12, C_MINT);
+        c.drawPixel(cx - 2, iy + 1, C_GOLD);
+        c.drawPixel(cx + 2, iy + 2, C_GOLD);
     } else if (idx == 1) {
-        drawHeartTFT(cx, iy, 8, THEMES[themeIdx].eyeMain);
-        tft.fillCircle(cx - 3, iy - 3, 2, C_WHITE);
+        drawHeart(c, cx, iy, 8, THEMES[themeIdx].eyeMain);
+        c.fillCircle(cx - 3, iy - 3, 2, C_WHITE);
     } else if (idx == 2) {
         uint16_t sc = (appMode != MODE_BUDDY) ? C_MINT : C_GOLD;
-        tft.fillTriangle(cx, iy - 10, cx - 4, iy, cx + 4, iy, sc);
-        tft.fillTriangle(cx, iy + 10, cx - 4, iy, cx + 4, iy, sc);
-        tft.fillTriangle(cx - 10, iy, cx, iy - 4, cx, iy + 4, sc);
-        tft.fillTriangle(cx + 10, iy, cx, iy - 4, cx, iy + 4, sc);
-        tft.fillCircle(cx, iy, 3, C_WHITE);
+        drawSparkleStar(c, cx, iy, 10, sc);
     } else if (idx == 3) {
         uint16_t mc = (mood == MOOD_SLEEP) ? C_GOLD : C_CYAN;
-        tft.fillCircle(cx, iy, 9, mc);
-        tft.fillCircle(cx + 4, iy - 3, 7, bg);
+        c.fillCircle(cx, iy, 9, mc);
+        c.fillCircle(cx + 4, iy - 3, 7, bg);
     }
 
-    tft.setTextSize(1);
-    tft.setTextColor(fg);
+    c.setTextSize(1);
+    c.setTextColor(fg);
     int len = strlen(label);
-    int tx = cx - (len * 6) / 2;
-    tft.setCursor(tx, by + bh - 14);
-    tft.print(label);
+    c.setCursor(cx - (len * 6) / 2, by + bh - 14);
+    c.print(label);
 }
 
-static void drawDock() {
-    tft.fillRect(0, DOCK_Y - 2, SCREEN_W, DOCK_H + 4, C_DOCKBG);
-    tft.drawFastHLine(0, DOCK_Y - 2, SCREEN_W, THEMES[themeIdx].eyeDark);
+static void drawBuddyDock(GFXcanvas16& c) {
+    c.fillRect(0, DOCK_Y - 2, SCREEN_W, DOCK_H + 4, C_DOCKBG);
+    c.drawFastHLine(0, DOCK_Y - 2, SCREEN_W, THEMES[themeIdx].eyeDark);
 
     const Theme& th = THEMES[themeIdx];
-    drawDockButton(0, "COMER", C_PINK, pressedBtn == 0);
-    drawDockButton(1, th.name, th.eyeMain, pressedBtn == 1);
-    drawDockButton(2, (appMode == MODE_BUDDY) ? "MENU" : "ROSTO", C_MINT, pressedBtn == 2);
-    drawDockButton(3, (mood == MOOD_SLEEP) ? "ACORD" : "SONO", C_CYAN, pressedBtn == 3);
-    dockDirty = false;
+    drawDockButton(c, 0, "COMER", C_PINK, pressedBtn == 0);
+    drawDockButton(c, 1, th.name, th.eyeMain, pressedBtn == 1);
+    drawDockButton(c, 2, (appMode == MODE_BUDDY) ? "JOGOS" : "ROSTO", C_MINT, pressedBtn == 2);
+    drawDockButton(c, 3, (mood == MOOD_SLEEP) ? "ACORD" : "SONO", C_CYAN, pressedBtn == 3);
 }
 
 // ===== Manga Eye Renderers =====
@@ -793,7 +778,7 @@ static void drawCuteMouth(GFXcanvas16& c, int cx, int cy, Mood m, const Theme& t
 }
 
 static void drawSpeechBubble(GFXcanvas16& c, const Theme& th, unsigned long now) {
-    int bx = 8, by = 148, bw = 224, bh = 74;
+    int bx = 8, by = CANVAS_Y + 148, bw = 224, bh = 74;
     c.fillTriangle(110, by, 130, by, 120, by - 10, C_BUBBLE);
     c.drawLine(110, by, 120, by - 10, th.accent);
     c.drawLine(130, by, 120, by - 10, th.accent);
@@ -828,47 +813,112 @@ static void drawSpeechBubble(GFXcanvas16& c, const Theme& th, unsigned long now)
     }
 }
 
-static void updateAndDrawParticles() {
+static void updateAndDrawParticles(GFXcanvas16& c) {
     for (int i = 0; i < MAX_PARTICLES; i++) {
         if (!particles[i].active) continue;
         Particle& p = particles[i];
         p.x += p.vx;
         p.y += p.vy;
         if (p.life > 0) p.life--;
-        if (p.life == 0 || p.y < -20 || p.y > CANVAS_H + 20) {
+        if (p.life == 0 || p.y < CANVAS_Y - 12 || p.y > DOCK_Y + 8) {
             p.active = false;
             continue;
         }
-        if (p.kind == 0) drawHeart(*canvas, (int)p.x, (int)p.y, p.size, p.color);
+        if (p.kind == 0) drawHeart(c, (int)p.x, (int)p.y, p.size, p.color);
         else if (p.kind == 3) {
             int grow = p.size + (p.maxLife - p.life) / 3;
-            drawHeart(*canvas, (int)p.x, (int)p.y, grow, p.color);
-            canvas->fillCircle((int)p.x - grow / 3, (int)p.y - grow / 3, 2, C_WHITE);
-        } else if (p.kind == 1) drawSparkleStar(*canvas, (int)p.x, (int)p.y, p.size, p.color);
+            drawHeart(c, (int)p.x, (int)p.y, grow, p.color);
+            c.fillCircle((int)p.x - grow / 3, (int)p.y - grow / 3, 2, C_WHITE);
+        } else if (p.kind == 1) drawSparkleStar(c, (int)p.x, (int)p.y, p.size, p.color);
         else if (p.kind == 2) {
-            canvas->setTextSize(p.size > 5 ? 2 : 1);
-            canvas->setTextColor(p.color);
-            canvas->setCursor((int)p.x, (int)p.y);
-            canvas->print("Z");
+            c.setTextSize(p.size > 5 ? 2 : 1);
+            c.setTextColor(p.color);
+            c.setCursor((int)p.x, (int)p.y);
+            c.print("Z");
         }
     }
 }
 
+// ===== Forward declarations for game launchers =====
+static void enterBuddyFace();
+static void enterMenu();
+static void startStarsGame();
+static void startVelhaGame();
+static void startOracleMode();
+static void startAbajurMode();
+static void enterRanking(GameId tab);
+static void enterGameOver(GameId g, uint32_t score, uint16_t meta);
+
+static void launchMenuIndex(int idx) {
+    menuSel = idx;
+    speechActive = false;
+    switch (idx) {
+        case 0: snakeGame.start(true); appMode = MODE_SNAKE; break;
+        case 1: pacGame.start();       appMode = MODE_PAC;   break;
+        case 2: geniusGame.start();    appMode = MODE_GENIUS; break;
+        case 3: startStarsGame();      break;
+        case 4: startVelhaGame();      break;
+        case 5: startOracleMode();     break;
+        case 6: startAbajurMode();     break;
+        case 7: enterRanking(GAME_SNAKE); break;
+    }
+}
+
+static void enterBuddyFace() {
+    appMode = MODE_BUDDY;
+    setMood(MOOD_HAPPY, 1400);
+    broadcastCurrentState();
+}
+
+static void enterMenu() {
+    appMode = MODE_MENU;
+    speechActive = false;
+    sendSfx("CLICK");
+    broadcastCurrentState();
+}
+
+static void enterRanking(GameId tab) {
+    rankTab = tab;
+    confirmReset = false;
+    appMode = MODE_RANKING;
+    sendSfx("CLICK");
+    ledFx.flash(36, 26, 4, 180);
+    broadcastCurrentState();
+}
+
+static void enterGameOver(GameId g, uint32_t score, uint16_t meta) {
+    lastGame = g;
+    lastScore = score;
+    lastMeta = meta;
+    isNewRecord = ranking.qualifies(g, score);
+    recordSaved = false;
+    savedRankPos = -1;
+    editCursor = 0;
+    memcpy(editInitials, ranking.lastInitials, 4);
+    appMode = MODE_GAMEOVER;
+    addLove(max(1, (int)min(10UL, score / 30UL + 1UL)));
+    if (g == GAME_STARS && score > bestStarScore) { bestStarScore = score; prefsDirty = true; }
+    if (g == GAME_GENIUS && meta > bestMemScore)  { bestMemScore = meta;   prefsDirty = true; }
+    if (isNewRecord) sendSfx("RECORD");
+    broadcastCurrentState();
+}
+
 // ===== Screen 0: Buddy Face =====
-static void renderBuddyFrame(unsigned long now) {
+static void renderBuddyFrame(GFXcanvas16& c, unsigned long now) {
     const Theme& th = THEMES[themeIdx];
     float t = now * 0.001f;
     bool compact = speechActive;
 
-    canvas->fillScreen(C_BLACK);
+    c.fillScreen(C_BLACK);
+    drawBuddyTopBar(c, now);
 
     for (int i = 0; i < 6; i++) {
         int sx = (int)(24 + ((i * 41) % 195));
-        int sy = (int)(18 + ((i * 53) % (compact ? 120 : 190)));
+        int sy = CANVAS_Y + (int)(18 + ((i * 53) % (compact ? 120 : 190)));
         if (((now / 350 + i) % 3) == 0) {
-            canvas->drawPixel(sx, sy, th.eyeDark);
-            canvas->drawPixel(sx + 1, sy, th.eyeMain);
-            canvas->drawPixel(sx, sy + 1, th.eyeMain);
+            c.drawPixel(sx, sy, th.eyeDark);
+            c.drawPixel(sx + 1, sy, th.eyeMain);
+            c.drawPixel(sx, sy + 1, th.eyeMain);
         }
     }
 
@@ -882,332 +932,451 @@ static void renderBuddyFrame(unsigned long now) {
         offY = (int)(cosf(t * 13.0f) * 4.0f);
     }
 
-    drawAccessory(*canvas, offX, offY, th, compact);
+    drawAccessory(c, offX, offY, th, compact);
 
-    int eyeCenterY = (compact ? 74 : 112) + offY;
+    int eyeCenterY = CANVAS_Y + (compact ? 74 : 112) + offY;
     int lx = (compact ? 74 : 68) + offX;
     int rx = (compact ? 166 : 172) + offX;
     int blushY = eyeCenterY + (compact ? 24 : 34);
 
     if (mood == MOOD_HAPPY || mood == MOOD_WELCOME) {
-        drawHappyArchEye(*canvas, lx, eyeCenterY, th, compact);
-        drawHappyArchEye(*canvas, rx, eyeCenterY, th, compact);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, th.blush, true);
+        drawHappyArchEye(c, lx, eyeCenterY, th, compact);
+        drawHappyArchEye(c, rx, eyeCenterY, th, compact);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, true);
     } else if (mood == MOOD_STARRY || mood == MOOD_JUMP) {
-        drawStarryEye(*canvas, lx, eyeCenterY, t * 8.0f, th, compact);
-        drawStarryEye(*canvas, rx, eyeCenterY, t * 8.0f + 1.5f, th, compact);
-        drawMangaBlush(*canvas, lx - 22, rx + 22, blushY, th.blush, true);
+        drawStarryEye(c, lx, eyeCenterY, t * 8.0f, th, compact);
+        drawStarryEye(c, rx, eyeCenterY, t * 8.0f + 1.5f, th, compact);
+        drawMangaBlush(c, lx - 22, rx + 22, blushY, th.blush, true);
     } else if (mood == MOOD_WINK) {
         if (winkRightEye) {
-            drawMangaEyeNormal(*canvas, lx, eyeCenterY, true, 1.0f, 3.0f, -2.0f, th, compact);
-            drawHappyArchEye(*canvas, rx, eyeCenterY + 2, th, compact);
+            drawMangaEyeNormal(c, lx, eyeCenterY, true, 1.0f, 3.0f, -2.0f, th, compact);
+            drawHappyArchEye(c, rx, eyeCenterY + 2, th, compact);
         } else {
-            drawHappyArchEye(*canvas, lx, eyeCenterY + 2, th, compact);
-            drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, 1.0f, -3.0f, -2.0f, th, compact);
+            drawHappyArchEye(c, lx, eyeCenterY + 2, th, compact);
+            drawMangaEyeNormal(c, rx, eyeCenterY, false, 1.0f, -3.0f, -2.0f, th, compact);
         }
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, th.blush, true);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, true);
     } else if (mood == MOOD_KISS) {
-        drawHappyArchEye(*canvas, lx, eyeCenterY + 2, th, compact);
-        drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, 1.0f, -4.0f, 2.0f, th, compact);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, C_HOTPINK, true);
+        drawHappyArchEye(c, lx, eyeCenterY + 2, th, compact);
+        drawMangaEyeNormal(c, rx, eyeCenterY, false, 1.0f, -4.0f, 2.0f, th, compact);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, C_HOTPINK, true);
     } else if (mood == MOOD_SHY) {
-        drawGiggleEye(*canvas, lx, eyeCenterY, true, th, compact);
-        drawGiggleEye(*canvas, rx, eyeCenterY, false, th, compact);
-        drawMangaBlush(*canvas, lx - 16, rx + 16, blushY, C_HOTPINK, true, true);
+        drawGiggleEye(c, lx, eyeCenterY, true, th, compact);
+        drawGiggleEye(c, rx, eyeCenterY, false, th, compact);
+        drawMangaBlush(c, lx - 16, rx + 16, blushY, C_HOTPINK, true, true);
     } else if (mood == MOOD_THINKING) {
         float gx = 6.0f * sinf(t * 2.0f);
-        drawMangaEyeNormal(*canvas, lx, eyeCenterY, true, 0.9f, gx, -8.0f, th, compact);
-        drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, 0.9f, gx, -8.0f, th, compact);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, th.blush, false);
-        int dotY = 186;
-        canvas->fillRoundRect(58, dotY - 12, 124, 24, 10, th.topBg);
-        canvas->drawRoundRect(58, dotY - 12, 124, 24, 10, th.accent);
-        canvas->setTextSize(1);
-        canvas->setTextColor(C_WHITE);
-        canvas->setCursor(70, dotY - 4);
-        canvas->print("Pensando");
+        drawMangaEyeNormal(c, lx, eyeCenterY, true, 0.9f, gx, -8.0f, th, compact);
+        drawMangaEyeNormal(c, rx, eyeCenterY, false, 0.9f, gx, -8.0f, th, compact);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, false);
+        int dotY = CANVAS_Y + 186;
+        c.fillRoundRect(58, dotY - 12, 124, 24, 10, th.topBg);
+        c.drawRoundRect(58, dotY - 12, 124, 24, 10, th.accent);
+        c.setTextSize(1);
+        c.setTextColor(C_WHITE);
+        c.setCursor(70, dotY - 4);
+        c.print("Pensando");
         int dots = ((now / 300) % 4);
         for (int d = 0; d < dots; d++) {
-            canvas->fillCircle(128 + d * 10, dotY - 1 - ((d == dots - 1) ? 3 : 0), 3, th.accent);
+            c.fillCircle(128 + d * 10, dotY - 1 - ((d == dots - 1) ? 3 : 0), 3, th.accent);
         }
     } else if (mood == MOOD_DIZZY) {
-        drawSpiralEye(*canvas, lx, eyeCenterY, t * 9.0f, th);
-        drawSpiralEye(*canvas, rx, eyeCenterY, -t * 9.0f, th);
-        drawSparkleStar(*canvas, 120 + (int)(cosf(t * 6.0f) * 52.0f), 36 + (int)(sinf(t * 6.0f) * 10.0f), 8, C_GOLD);
-        drawSparkleStar(*canvas, 120 + (int)(cosf(t * 6.0f + 3.14f) * 52.0f), 36 + (int)(sinf(t * 6.0f + 3.14f) * 10.0f), 7, C_MINT);
+        drawSpiralEye(c, lx, eyeCenterY, t * 9.0f, th);
+        drawSpiralEye(c, rx, eyeCenterY, -t * 9.0f, th);
+        drawSparkleStar(c, 120 + (int)(cosf(t * 6.0f) * 52.0f), CANVAS_Y + 36 + (int)(sinf(t * 6.0f) * 10.0f), 8, C_GOLD);
+        drawSparkleStar(c, 120 + (int)(cosf(t * 6.0f + 3.14f) * 52.0f), CANVAS_Y + 36 + (int)(sinf(t * 6.0f + 3.14f) * 10.0f), 7, C_MINT);
     } else if (mood == MOOD_GIGGLE) {
-        drawGiggleEye(*canvas, lx, eyeCenterY, true, th, compact);
-        drawGiggleEye(*canvas, rx, eyeCenterY, false, th, compact);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, th.blush, true);
-        canvas->setTextSize(2);
-        canvas->setTextColor(th.accent);
-        canvas->setCursor(206, 36 + (int)(sinf(t * 10.0f) * 4));
-        canvas->print("!");
+        drawGiggleEye(c, lx, eyeCenterY, true, th, compact);
+        drawGiggleEye(c, rx, eyeCenterY, false, th, compact);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, true);
+        c.setTextSize(2);
+        c.setTextColor(th.accent);
+        c.setCursor(206, CANVAS_Y + 36 + (int)(sinf(t * 10.0f) * 4));
+        c.print("!");
     } else if (mood == MOOD_SURPRISED) {
-        drawMangaEyeNormal(*canvas, lx, eyeCenterY, true, 1.05f, 0, 0, th, compact);
-        drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, 1.05f, 0, 0, th, compact);
-        canvas->fillCircle(206, 54, 7, C_CYAN);
-        canvas->fillTriangle(199, 52, 213, 52, 206, 37, C_CYAN);
-        canvas->fillCircle(204, 53, 2, C_WHITE);
+        drawMangaEyeNormal(c, lx, eyeCenterY, true, 1.05f, 0, 0, th, compact);
+        drawMangaEyeNormal(c, rx, eyeCenterY, false, 1.05f, 0, 0, th, compact);
+        c.fillCircle(206, CANVAS_Y + 54, 7, C_CYAN);
+        c.fillTriangle(199, CANVAS_Y + 52, 213, CANVAS_Y + 52, 206, CANVAS_Y + 37, C_CYAN);
+        c.fillCircle(204, CANVAS_Y + 53, 2, C_WHITE);
     } else if (mood == MOOD_SLEEP) {
-        drawSleepEye(*canvas, lx, eyeCenterY + 6, th);
-        drawSleepEye(*canvas, rx, eyeCenterY + 6, th);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, eyeCenterY + 26, th.eyeDark, false);
+        drawSleepEye(c, lx, eyeCenterY + 6, th);
+        drawSleepEye(c, rx, eyeCenterY + 6, th);
+        drawMangaBlush(c, lx - 20, rx + 20, eyeCenterY + 26, th.eyeDark, false);
     } else if (mood == MOOD_EATING) {
         if (eatStep == 0) {
-            float gy = constrain((foodY - eyeCenterY) * 0.12f, -10.0f, 12.0f);
-            drawMangaEyeNormal(*canvas, lx, eyeCenterY, true, 1.0f, 5.0f, gy, th, false);
-            drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, 1.0f, -5.0f, gy, th, false);
-            drawFood(*canvas, 120, (int)foodY, foodIdx);
+            float gy = constrain((foodY - (eyeCenterY - CANVAS_Y)) * 0.12f, -10.0f, 12.0f);
+            drawMangaEyeNormal(c, lx, eyeCenterY, true, 1.0f, 5.0f, gy, th, false);
+            drawMangaEyeNormal(c, rx, eyeCenterY, false, 1.0f, -5.0f, gy, th, false);
+            drawFood(c, 120, CANVAS_Y + (int)foodY, foodIdx);
         } else {
-            drawHappyArchEye(*canvas, lx, eyeCenterY, th, false);
-            drawHappyArchEye(*canvas, rx, eyeCenterY, th, false);
+            drawHappyArchEye(c, lx, eyeCenterY, th, false);
+            drawHappyArchEye(c, rx, eyeCenterY, th, false);
         }
-        drawMangaBlush(*canvas, lx - 22, rx + 22, eyeCenterY + 34, th.blush, true);
+        drawMangaBlush(c, lx - 22, rx + 22, eyeCenterY + 34, th.blush, true);
     } else {
         float openFrac = 1.0f - blinkAmount;
         float gy = (mood == MOOD_HUNGRY) ? 9.0f : eyeY;
-        drawMangaEyeNormal(*canvas, lx, eyeCenterY, true, openFrac, eyeX, gy, th, compact);
-        drawMangaEyeNormal(*canvas, rx, eyeCenterY, false, openFrac, eyeX, gy, th, compact);
-        drawMangaBlush(*canvas, lx - 20, rx + 20, blushY, th.blush, false);
+        drawMangaEyeNormal(c, lx, eyeCenterY, true, openFrac, eyeX, gy, th, compact);
+        drawMangaEyeNormal(c, rx, eyeCenterY, false, openFrac, eyeX, gy, th, compact);
+        drawMangaBlush(c, lx - 20, rx + 20, blushY, th.blush, false);
     }
 
-    // Star Glasses overlay (drawn cleanly over eyes!)
     if (accIdx == ACC_GLASSES) {
-        drawStarGlasses(*canvas, lx, rx, eyeCenterY, compact);
+        drawStarGlasses(c, lx, rx, eyeCenterY, compact);
     }
 
     bool talkingAnim = speechActive && (now - moodStartMs < 3500);
-    drawCuteMouth(*canvas, 120 + offX, eyeCenterY + (compact ? 26 : 38), mood, th, t, talkingAnim);
+    drawCuteMouth(c, 120 + offX, eyeCenterY + (compact ? 26 : 38), mood, th, t, talkingAnim);
 
     if (speechActive) {
-        drawSpeechBubble(*canvas, th, now);
+        drawSpeechBubble(c, th, now);
     } else if (mood == MOOD_WELCOME) {
-        canvas->fillRoundRect(18, 186, 204, 32, 10, th.topBg);
-        canvas->drawRoundRect(18, 186, 204, 32, 10, th.accent);
-        canvas->setTextSize(2);
-        canvas->setTextColor(C_WHITE);
-        canvas->setCursor(28, 195);
-        canvas->print("Oi,Maria Clara!");
+        c.fillRoundRect(18, CANVAS_Y + 186, 204, 32, 10, th.topBg);
+        c.drawRoundRect(18, CANVAS_Y + 186, 204, 32, 10, th.accent);
+        c.setTextSize(2);
+        c.setTextColor(C_WHITE);
+        c.setCursor(28, CANVAS_Y + 195);
+        c.print("Oi,Maria Clara!");
     } else if (now < toastUntilMs && toastText[0] != '\0') {
         int len = strlen(toastText);
         int bw = len * 6 + 18;
         int bx = (SCREEN_W - bw) / 2;
-        canvas->fillRoundRect(bx, 196, bw, 20, 8, th.topBg);
-        canvas->drawRoundRect(bx, 196, bw, 20, 8, th.accent);
-        canvas->setTextSize(1);
-        canvas->setTextColor(C_WHITE);
-        canvas->setCursor(bx + 9, 202);
-        canvas->print(toastText);
+        c.fillRoundRect(bx, CANVAS_Y + 196, bw, 20, 8, th.topBg);
+        c.drawRoundRect(bx, CANVAS_Y + 196, bw, 20, 8, th.accent);
+        c.setTextSize(1);
+        c.setTextColor(C_WHITE);
+        c.setCursor(bx + 9, CANVAS_Y + 202);
+        c.print(toastText);
     } else if (mood == MOOD_HUNGRY) {
-        canvas->setTextSize(1);
-        canvas->setTextColor(C_GOLD);
-        canvas->setCursor(52, 204);
-        canvas->print("Estou com fominha! :3");
+        c.setTextSize(1);
+        c.setTextColor(C_GOLD);
+        c.setCursor(52, CANVAS_Y + 204);
+        c.print("Estou com fominha! :3");
     } else if (mood == MOOD_SLEEP) {
-        canvas->setTextSize(1);
-        canvas->setTextColor(th.eyeInner);
-        canvas->setCursor(56, 204);
-        canvas->print("Toque para acordar...");
+        c.setTextSize(1);
+        c.setTextColor(th.eyeInner);
+        c.setCursor(56, CANVAS_Y + 204);
+        c.print("Toque para acordar...");
     }
 
-    updateAndDrawParticles();
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+    updateAndDrawParticles(c);
+    drawBuddyDock(c);
 }
 
-// ===== Screen 1: 6-Tile Visual Menu ("ESCOLHA!") =====
-static void renderMenuFrame() {
-    const Theme& th = THEMES[themeIdx];
-    canvas->fillScreen(C_BLACK);
+// ===== Screen 1: 2x4 Visual Games Menu (8 activities!) =====
+static void renderMenuFrame(GFXcanvas16& c, unsigned long now) {
+    drawBgStarfield(c, CANVAS_Y, DOCK_Y - CANVAS_Y);
+    drawBuddyTopBar(c, now);
 
-    canvas->setTextSize(1);
-    canvas->setTextColor(th.accent);
-    canvas->setCursor(54, 6);
-    canvas->print("ESCOLHA UMA ATIVIDADE!");
+    drawCenteredText(c, "ESCOLHA UM JOGO!", 120, 29, 1, C_CYAN);
 
-    struct Tile { const char* name; uint16_t col; };
-    static constexpr Tile tiles[6] = {
-        {"ESTRELAS", C_GOLD},
-        {"DESENHAR", C_PINK},
-        {"VELHA",    C_MINT},
-        {"MEMORIA",  C_CYAN},
-        {"ORACULO",  C_LILAC},
-        {"ABAJUR",   C_GOLD},
+    struct MenuItem { const char* title; const char* sub; uint16_t col; };
+    static constexpr MenuItem items[8] = {
+        { "SNAKE",    "Cobrinha Neon", C_GREEN   },
+        { "PAC-NEON", "Labirinto",     C_YELLOW  },
+        { "GENIUS",   "Sequencia Som", C_MAGENTA },
+        { "ESTRELAS", "Pegue no Ar",   C_GOLD    },
+        { "VELHA",    "Coracao x Est", C_MINT    },
+        { "ORACULO",  "Cristal Sim/N", C_LILAC   },
+        { "ABAJUR",   "Luz Noturna",   C_CYAN    },
+        { "RANKING",  "Hall da Fama",  C_GOLD    },
     };
 
-    for (int i = 0; i < 6; i++) {
-        int col = i % 3;
-        int row = i / 3;
-        int x = 6 + col * 78;
-        int y = 22 + row * 100;
-        int w = 72, h = 92;
+    bool pcOn = isPcConnected(now);
+    for (int i = 0; i < 8; ++i) {
+        int col = i % 2;
+        int row = i / 2;
+        int x = 6 + col * 116;
+        int y = 41 + row * 53;
+        int w = 112, h = 49;
+        bool sel = (pcOn && menuSel == i);
 
-        canvas->fillRoundRect(x, y, w, h, 10, C_BTN_BG);
-        canvas->drawRoundRect(x, y, w, h, 10, tiles[i].col);
-        canvas->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 9, tiles[i].col);
+        c.fillRoundRect(x, y, w, h, 8, sel ? C_PANEL_HI : C_PANEL);
+        c.drawRoundRect(x, y, w, h, 8, sel ? C_WHITE : items[i].col);
 
-        int cx = x + w / 2;
-        int cy = y + 36;
+        int ix = x + 20;
+        int iy = y + h / 2;
 
         if (i == 0) {
-            drawSparkleStar(*canvas, cx, cy, 18, C_GOLD);
+            // Mini Snake icon
+            for (int s = 0; s < 3; ++s) c.fillRoundRect(ix - 12 + s * 7, iy - 4 + (s % 2) * 3, 7, 7, 2, (s == 2) ? C_LIME : C_GREEN);
+            c.fillCircle(ix + 12, iy, 3, C_RED);
         } else if (i == 1) {
-            // Paint palette + brush!
-            canvas->fillCircle(cx, cy, 16, C_PINK);
-            canvas->fillCircle(cx - 6, cy - 5, 4, C_MINT);
-            canvas->fillCircle(cx + 6, cy - 5, 4, C_GOLD);
-            canvas->fillCircle(cx, cy + 7, 4, C_CYAN);
-            canvas->fillCircle(cx + 6, cy + 5, 3, C_BLACK);
+            // Mini Pac icon
+            c.fillCircle(ix - 2, iy, 9, C_YELLOW);
+            c.fillTriangle(ix - 2, iy, ix + 9, iy - 5, ix + 9, iy + 5, sel ? C_PANEL_HI : C_PANEL);
+            c.fillCircle(ix + 11, iy, 2, C_GOLD);
         } else if (i == 2) {
-            // Tic-tac-toe grid!
-            canvas->drawFastVLine(cx - 6, cy - 16, 32, C_MINT);
-            canvas->drawFastVLine(cx + 6, cy - 16, 32, C_MINT);
-            canvas->drawFastHLine(cx - 16, cy - 6, 32, C_MINT);
-            canvas->drawFastHLine(cx - 16, cy + 6, 32, C_MINT);
-            drawHeart(*canvas, cx - 12, cy - 12, 4, C_PINK);
-            drawSparkleStar(*canvas, cx + 12, cy + 12, 5, C_GOLD);
+            // 4 Genius pads icon
+            c.fillRoundRect(ix - 11, iy - 11, 10, 10, 3, C_HOTPINK);
+            c.fillRoundRect(ix + 1,  iy - 11, 10, 10, 3, C_GREEN);
+            c.fillRoundRect(ix - 11, iy + 1,  10, 10, 3, C_CYAN);
+            c.fillRoundRect(ix + 1,  iy + 1,  10, 10, 3, C_GOLD);
         } else if (i == 3) {
-            // 4 glowing Simon crystals!
-            canvas->fillRoundRect(cx - 16, cy - 16, 14, 14, 4, C_PINK);
-            canvas->fillRoundRect(cx + 2,  cy - 16, 14, 14, 4, C_MINT);
-            canvas->fillRoundRect(cx - 16, cy + 2,  14, 14, 4, C_CYAN);
-            canvas->fillRoundRect(cx + 2,  cy + 2,  14, 14, 4, C_GOLD);
+            drawSparkleStar(c, ix, iy, 12, C_GOLD);
         } else if (i == 4) {
-            // Magic crystal ball!
-            canvas->fillCircle(cx, cy - 2, 16, C_LILAC);
-            canvas->fillCircle(cx, cy - 2, 11, rgb565(120, 45, 195));
-            canvas->fillCircle(cx - 5, cy - 7, 4, C_WHITE);
-            canvas->fillRoundRect(cx - 12, cy + 12, 24, 6, 3, C_GOLD);
+            c.drawFastVLine(ix - 4, iy - 10, 20, C_MINT);
+            c.drawFastVLine(ix + 4, iy - 10, 20, C_MINT);
+            c.drawFastHLine(ix - 10, iy - 4, 20, C_MINT);
+            c.drawFastHLine(ix - 10, iy + 4, 20, C_MINT);
+            drawHeart(c, ix - 8, iy - 8, 3, C_PINK);
+        } else if (i == 5) {
+            c.fillCircle(ix, iy - 2, 10, C_LILAC);
+            c.fillCircle(ix - 3, iy - 5, 3, C_WHITE);
+            c.fillRoundRect(ix - 8, iy + 7, 16, 4, 2, C_GOLD);
+        } else if (i == 6) {
+            c.fillCircle(ix - 2, iy, 10, C_GOLD);
+            c.fillCircle(ix + 3, iy - 3, 8, sel ? C_PANEL_HI : C_PANEL);
+            c.fillCircle(ix + 9, iy - 7, 2, C_CYAN);
         } else {
-            // Moon & stars nightlight!
-            canvas->fillCircle(cx - 2, cy, 14, C_GOLD);
-            canvas->fillCircle(cx + 5, cy - 4, 11, C_BTN_BG);
-            drawSparkleStar(*canvas, cx + 11, cy - 11, 5, C_MINT);
-            drawSparkleStar(*canvas, cx - 14, cy + 10, 4, C_PINK);
+            // Trophy icon
+            c.fillRoundRect(ix - 8, iy - 9, 16, 11, 4, C_GOLD);
+            c.fillRect(ix - 2, iy + 2, 4, 6, C_GOLD);
+            c.fillRect(ix - 7, iy + 7, 14, 3, C_GOLD);
         }
 
-        canvas->setTextSize(1);
-        canvas->setTextColor(C_WHITE);
-        int len = strlen(tiles[i].name);
-        canvas->setCursor(cx - (len * 6) / 2, y + h - 18);
-        canvas->print(tiles[i].name);
+        c.setTextSize(1);
+        c.setTextColor(items[i].col);
+        c.setCursor(x + 38, y + 11);
+        c.print(items[i].title);
+
+        c.setTextColor(C_SILVER);
+        c.setCursor(x + 38, y + 26);
+        char subBuf[16];
+        if (i == 0 && ranking.bestScore(GAME_SNAKE) > 0) {
+            snprintf(subBuf, sizeof(subBuf), "#1 %lu", (unsigned long)ranking.bestScore(GAME_SNAKE));
+            c.print(subBuf);
+        } else if (i == 1 && ranking.bestScore(GAME_PAC) > 0) {
+            snprintf(subBuf, sizeof(subBuf), "#1 %lu", (unsigned long)ranking.bestScore(GAME_PAC));
+            c.print(subBuf);
+        } else if (i == 2 && ranking.bestScore(GAME_GENIUS) > 0) {
+            snprintf(subBuf, sizeof(subBuf), "#1 %lu", (unsigned long)ranking.bestScore(GAME_GENIUS));
+            c.print(subBuf);
+        } else if (i == 3 && ranking.bestScore(GAME_STARS) > 0) {
+            snprintf(subBuf, sizeof(subBuf), "#1 %lu", (unsigned long)ranking.bestScore(GAME_STARS));
+            c.print(subBuf);
+        } else {
+            c.print(items[i].sub);
+        }
     }
 
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+    drawBuddyDock(c);
 }
 
-// ===== Activity 1: Pegue as Estrelas! =====
-static void startStarGame() {
-    appMode = MODE_GAME_STARS;
+// ===== Activity 4: Pegue as Estrelas (Upgraded: 3 Lives + Basket + Touch + Ranking!) =====
+static void startStarsGame() {
+    appMode = MODE_STARS;
     speechActive = false;
     starScore = 0;
-    for (int i = 0; i < MAX_GAME_ITEMS; i++) gameItems[i].active = false;
-    nextSpawnMs = millis() + 200;
-    dockDirty = true;
+    starCaught = 0;
+    starLives = 3;
+    starBasketX = 120.0f;
+    starPaused = false;
+    starPauseSel = 0;
+    for (int i = 0; i < MAX_STAR_ITEMS; i++) starItems[i].active = false;
+    nextStarSpawnMs = millis() + 300;
+    clearEffects();
+    sendSfx("START");
+    broadcastCurrentState();
 }
 
-static void renderStarGameFrame(unsigned long now) {
-    const Theme& th = THEMES[themeIdx];
-    canvas->fillScreen(C_BLACK);
-    for (int i = 0; i < 12; i++) canvas->drawPixel((i * 59 + 13) % 236, (i * 43 + 27) % 220, th.eyeDark);
+static void updateStarsGame(const TouchEvent& ev, const PcInput& pc, bool bootPressed, unsigned long now) {
+    if (bootPressed || pc.cmd == KEY_PAUSE || pc.cmd == KEY_ESC) {
+        if (starPaused && pc.cmd == KEY_ESC) { enterMenu(); return; }
+        starPaused = !starPaused;
+        starPauseSel = 0;
+        sendSfx(starPaused ? "PAUSE" : "CLICK");
+        broadcastCurrentState();
+        return;
+    }
 
-    canvas->fillRect(0, 0, SCREEN_W, 22, rgb565(20, 12, 34));
-    canvas->setTextSize(1);
-    canvas->setTextColor(C_MINT);
-    canvas->setCursor(8, 7);
-    canvas->printf("PEGUE AS ESTRELAS!  Pts:%d", starScore);
-    canvas->setTextColor(C_GOLD);
-    canvas->setCursor(184, 7);
-    canvas->printf("Rec:%lu", (unsigned long)bestStarScore);
+    if (starPaused) {
+        if (pc.cmd == KEY_UP || pc.cmd == KEY_DOWN) { starPauseSel = (starPauseSel + 1) % 2; sendSfx("CLICK"); }
+        else if (pc.cmd == KEY_OK) {
+            if (starPauseSel == 0) { starPaused = false; sendSfx("CLICK"); broadcastCurrentState(); }
+            else enterMenu();
+        }
+        if (ev.tapped) {
+            if (ev.tapX >= 45 && ev.tapX <= 195 && ev.tapY >= 132 && ev.tapY <= 168) {
+                starPaused = false; sendSfx("CLICK"); broadcastCurrentState();
+            } else if (ev.tapX >= 45 && ev.tapX <= 195 && ev.tapY >= 180 && ev.tapY <= 216) {
+                enterMenu();
+            }
+        }
+        return;
+    }
 
-    if (now >= nextSpawnMs) {
-        nextSpawnMs = now + random(450, 920);
-        for (int i = 0; i < MAX_GAME_ITEMS; i++) {
-            if (!gameItems[i].active) {
-                uint8_t r = random(0, 10);
-                uint8_t kind = (r == 9) ? 2 : (r % 2);
-                uint16_t col = (kind == 2) ? C_GOLD : (kind == 1 ? C_PINK : C_MINT);
-                gameItems[i] = {
-                    true, kind, (float)random(26, SCREEN_W - 26), 28.0f,
-                    (float)random(14, 28) / 10.0f, (float)random(0, 628) / 100.0f,
-                    col, (kind == 2) ? 16 : 14
-                };
+    // Pause / Menu tap
+    if (ev.tapped && ((ev.tapY < HUD_H + 4 && ev.tapX >= 200) || (ev.tapY >= BAR_Y && ev.tapX >= 180))) {
+        starPaused = true;
+        starPauseSel = 0;
+        sendSfx("PAUSE");
+        broadcastCurrentState();
+        return;
+    }
+
+    // Keyboard basket movement
+    if (pc.cmd == KEY_LEFT)  starBasketX = constrain(starBasketX - 28.0f, 24.0f, 216.0f);
+    if (pc.cmd == KEY_RIGHT) starBasketX = constrain(starBasketX + 28.0f, 24.0f, 216.0f);
+
+    // Direct touch catch OR drag basket
+    if (ev.touching && ev.y >= ARENA_Y && ev.y < BAR_Y) {
+        starBasketX = constrain((float)ev.x, 24.0f, 216.0f);
+        for (int i = 0; i < MAX_STAR_ITEMS; i++) {
+            if (!starItems[i].active) continue;
+            float dx = ev.x - starItems[i].x;
+            float dy = ev.y - starItems[i].y;
+            if (dx * dx + dy * dy <= 34.0f * 34.0f) {
+                uint32_t pts = (starItems[i].kind == 2) ? 30 : (starItems[i].kind == 1 ? 20 : 10);
+                starScore += pts;
+                starCaught++;
+                spawnSparks(starItems[i].x, starItems[i].y, starItems[i].color, 10, 2.8f);
+                char buf[10];
+                snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
+                spawnPopup(starItems[i].x - 10, starItems[i].y - 6, buf, starItems[i].color);
+                sendSfx(starItems[i].kind == 2 ? "BONUS" : "EAT");
+                ledFx.flash(40, 28, 4, 140);
+                starItems[i].active = false;
+                broadcastCurrentState();
                 break;
             }
         }
     }
 
-    float t = now * 0.004f;
-    for (int i = 0; i < MAX_GAME_ITEMS; i++) {
-        if (!gameItems[i].active) continue;
-        GameItem& g = gameItems[i];
-        g.y += g.vy;
-        g.x += sinf(t + g.wobblePhase) * 0.9f;
-        if (g.y > CANVAS_H + 16) { g.active = false; continue; }
-        if (g.kind == 1) drawHeart(*canvas, (int)g.x, (int)g.y, g.radius - 3, g.color);
-        else drawSparkleStar(*canvas, (int)g.x, (int)g.y, g.radius, g.color);
-    }
-
-    updateAndDrawParticles();
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
-}
-
-// ===== Activity 2: Lousinha Mágica de Desenho =====
-static void startDrawingPad() {
-    appMode = MODE_DRAW;
-    speechActive = false;
-    drawPrevValid = false;
-    drewAnything = false;
-    dockDirty = true;
-}
-
-static void renderDrawFrame() {
-    // Top palette toolbar (9 slots across 240px -> ~26px each)
-    canvas->fillRect(0, 0, SCREEN_W, DRAW_BAR_H, rgb565(24, 18, 36));
-    canvas->drawFastHLine(0, DRAW_BAR_H - 1, SCREEN_W, C_PINK);
-
-    for (int i = 0; i < 6; i++) {
-        int x = 4 + i * 26;
-        canvas->fillCircle(x + 11, 15, 10, DRAW_COLORS[i]);
-        if (drawTool == i) {
-            canvas->drawCircle(x + 11, 15, 12, C_WHITE);
-            canvas->drawCircle(x + 11, 15, 11, C_BLACK);
+    // Spawn stars
+    unsigned long spawnDelay = max(380UL, 880UL - (unsigned long)min((int)starCaught * 12, 460));
+    if (now >= nextStarSpawnMs) {
+        nextStarSpawnMs = now + spawnDelay;
+        for (int i = 0; i < MAX_STAR_ITEMS; i++) {
+            if (!starItems[i].active) {
+                uint8_t r = random(0, 10);
+                uint8_t kind = (r == 9) ? 2 : (r >= 6 ? 1 : 0);
+                uint16_t col = (kind == 2) ? C_GOLD : (kind == 1 ? C_PINK : C_MINT);
+                float spd = (1.6f + min(2.2f, starCaught * 0.05f)) + (float)random(0, 8) * 0.12f;
+                starItems[i] = { true, kind, (float)random(22, SCREEN_W - 22), (float)(ARENA_Y + 8),
+                                 spd, (float)random(0, 628) / 100.0f, col, (kind == 2) ? 14 : 12 };
+                break;
+            }
         }
     }
-    // Slot 6: Heart stamp
-    int hx = 4 + 6 * 26;
-    if (drawTool == 6) canvas->fillRoundRect(hx, 3, 24, 24, 5, rgb565(65, 25, 65));
-    drawHeart(*canvas, hx + 12, 15, 7, C_PINK);
 
-    // Slot 7: Star stamp
-    int sx = 4 + 7 * 26;
-    if (drawTool == 7) canvas->fillRoundRect(sx, 3, 24, 24, 5, rgb565(65, 55, 20));
-    drawSparkleStar(*canvas, sx + 12, 15, 9, C_GOLD);
+    // Move stars & check basket catch / floor miss
+    float t = now * 0.004f;
+    for (int i = 0; i < MAX_STAR_ITEMS; i++) {
+        if (!starItems[i].active) continue;
+        StarItem& s = starItems[i];
+        s.y += s.vy;
+        s.x = constrain(s.x + sinf(t + s.wobblePhase) * 0.85f, 16.0f, (float)(SCREEN_W - 16));
 
-    // Slot 8: Clear button
-    int cx = 4 + 8 * 26;
-    canvas->fillRoundRect(cx, 4, 24, 22, 5, C_RED);
-    canvas->setTextSize(1);
-    canvas->setTextColor(C_WHITE);
-    canvas->setCursor(cx + 9, 11);
-    canvas->print("X");
+        // Basket catch check (y around 262)
+        if (s.y >= 250.0f && s.y <= 274.0f && fabsf(s.x - starBasketX) <= 30.0f) {
+            uint32_t pts = (s.kind == 2) ? 30 : (s.kind == 1 ? 20 : 10);
+            starScore += pts;
+            starCaught++;
+            spawnSparks(s.x, s.y, s.color, 10, 2.8f);
+            char buf[10];
+            snprintf(buf, sizeof(buf), "+%lu", (unsigned long)pts);
+            spawnPopup(s.x - 10, s.y - 10, buf, s.color);
+            sendSfx(s.kind == 2 ? "BONUS" : "EAT");
+            ledFx.flash(40, 28, 4, 140);
+            s.active = false;
+            broadcastCurrentState();
+            continue;
+        }
 
-    // Copy persistent drawing buffer below toolbar
-    memcpy(canvas->getBuffer() + DRAW_BAR_H * SCREEN_W,
-           drawCanvas->getBuffer(),
-           SCREEN_W * DRAW_H * sizeof(uint16_t));
-
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+        if (s.y > BAR_Y - 2) {
+            s.active = false;
+            starLives--;
+            shakeFrames = 8;
+            ledFx.flash(45, 0, 0, 300);
+            sendSfx("DIE");
+            broadcastCurrentState();
+            if (starLives <= 0) {
+                enterGameOver(GAME_STARS, starScore, starCaught);
+                return;
+            }
+        }
+    }
 }
 
-// ===== Activity 3: Jogo da Velha (♥ vs ★) =====
-static void startTicTacToe() {
-    appMode = MODE_TICTACTOE;
+static void renderStarsFrame(GFXcanvas16& c, unsigned long now) {
+    drawBgStarfield(c, ARENA_Y, ARENA_H);
+
+    // Top HUD
+    c.fillRect(0, 0, SCREEN_W, HUD_H, C_BG_DARK);
+    c.setTextSize(1);
+    c.setTextColor(C_GOLD);
+    c.setCursor(6, 5);
+    c.printf("PTS %lu", (unsigned long)starScore);
+
+    for (int i = 0; i < starLives; ++i) {
+        drawHeart(c, 104 + i * 16, 11, 5, C_HOTPINK);
+    }
+
+    if (isPcConnected(now)) {
+        c.fillRoundRect(186, 4, 20, 14, 3, C_DARKGREEN);
+        c.setTextColor(C_LIME);
+        c.setCursor(190, 7);
+        c.print("PC");
+    }
+    c.fillRoundRect(212, 3, 24, 18, 4, C_PANEL);
+    c.drawRoundRect(212, 3, 24, 18, 4, C_GOLD);
+    c.fillRect(219, 7, 3, 10, C_WHITE);
+    c.fillRect(225, 7, 3, 10, C_WHITE);
+    c.drawFastHLine(0, HUD_H - 1, SCREEN_W, C_GOLD);
+
+    int ox = 0, oy = 0;
+    if (shakeFrames > 0) { ox = random(-3, 4); oy = random(-3, 4); shakeFrames--; }
+
+    for (int i = 0; i < MAX_STAR_ITEMS; i++) {
+        if (!starItems[i].active) continue;
+        StarItem& s = starItems[i];
+        if (s.kind == 1) drawHeart(c, (int)s.x + ox, (int)s.y + oy, s.radius - 2, s.color);
+        else drawSparkleStar(c, (int)s.x + ox, (int)s.y + oy, s.radius, s.color);
+    }
+
+    // Star Catcher Basket (for keyboard / drag play!)
+    int bx = (int)starBasketX + ox;
+    c.fillRoundRect(bx - 24, 260 + oy, 48, 12, 5, C_PINK);
+    c.drawRoundRect(bx - 24, 260 + oy, 48, 12, 5, C_WHITE);
+    drawSparkleStar(c, bx, 266 + oy, 5, C_GOLD);
+
+    updateAndDrawEffects(c);
+
+    // Bottom bar
+    c.fillRect(0, BAR_Y, SCREEN_W, BAR_H, C_BG_DARK);
+    c.drawFastHLine(0, BAR_Y, SCREEN_W, C_GOLD);
+    c.setTextSize(1);
+    c.setTextColor(C_GOLD);
+    c.setCursor(8, BAR_Y + 8);
+    c.printf("REC: %lu pts", (unsigned long)max(starScore, ranking.bestScore(GAME_STARS)));
+    c.setTextColor(C_SILVER);
+    c.setCursor(8, BAR_Y + 22);
+    c.print("Toque ou Setas <- ->");
+    drawNeonButton(c, 178, BAR_Y + 5, 56, 30, "MENU", C_PINK, C_PANEL, C_WHITE, 1);
+
+    if (starPaused) {
+        c.fillRoundRect(30, 96, 180, 138, 12, C_PANEL);
+        c.drawRoundRect(30, 96, 180, 138, 12, C_GOLD);
+        drawCenteredText(c, "PAUSADO", 120, 108, 2, C_GOLD);
+        drawNeonButton(c, 45, 132, 150, 36, "CONTINUAR", C_GREEN, starPauseSel == 0 ? C_PANEL_HI : C_BG, C_WHITE, 1);
+        drawNeonButton(c, 45, 180, 150, 36, "VOLTAR AO MENU", C_PINK, starPauseSel == 1 ? C_PANEL_HI : C_BG, C_WHITE, 1);
+    }
+
+    ledFx.update(now, 32, 22, 6, false);
+}
+
+// ===== Activity 5: Jogo da Velha (Upgraded: Score + Keyboard Cursor + SFX!) =====
+static void startVelhaGame() {
+    appMode = MODE_VELHA;
     speechActive = false;
     memset(tttBoard, 0, sizeof(tttBoard));
     tttWinner = 0;
     tttBuddyTurn = false;
-    dockDirty = true;
+    tttCursor = 4;
+    sendSfx("CLICK");
+    broadcastCurrentState();
 }
 
 static uint8_t checkTttWinner() {
@@ -1218,13 +1387,11 @@ static uint8_t checkTttWinner() {
         uint8_t a = tttBoard[lines[i][0]];
         if (a && a == tttBoard[lines[i][1]] && a == tttBoard[lines[i][2]]) return a;
     }
-    bool full = true;
-    for (int i = 0; i < 9; i++) if (!tttBoard[i]) full = false;
-    return full ? 3 : 0;
+    for (int i = 0; i < 9; i++) if (!tttBoard[i]) return 0;
+    return 3;
 }
 
 static void makeBuddyTttMove() {
-    // Try winning move first
     for (int i = 0; i < 9; i++) {
         if (!tttBoard[i]) {
             tttBoard[i] = 2;
@@ -1232,7 +1399,6 @@ static void makeBuddyTttMove() {
             tttBoard[i] = 0;
         }
     }
-    // Block Maria Clara 70% of the time so she can win and have fun!
     if (random(0, 10) < 7) {
         for (int i = 0; i < 9; i++) {
             if (!tttBoard[i]) {
@@ -1243,441 +1409,488 @@ static void makeBuddyTttMove() {
             }
         }
     }
-    // Otherwise pick random free cell
     int freeCells[9], n = 0;
     for (int i = 0; i < 9; i++) if (!tttBoard[i]) freeCells[n++] = i;
     if (n > 0) tttBoard[freeCells[random(0, n)]] = 2;
 }
 
-static void renderTttFrame() {
-    canvas->fillScreen(C_BLACK);
-    canvas->setTextSize(1);
-    if (tttWinner == 0) {
-        canvas->setTextColor(tttBuddyTurn ? C_MINT : C_PINK);
-        canvas->setCursor(tttBuddyTurn ? 62 : 42, 6);
-        canvas->print(tttBuddyTurn ? "Vez do Buddy..." : "Sua vez, Maria Clara!");
-    } else if (tttWinner == 1) {
-        canvas->setTextColor(C_GOLD);
-        canvas->setCursor(32, 6);
-        canvas->print("VOCE GANHOU! Toque p/ jogar");
-    } else if (tttWinner == 2) {
-        canvas->setTextColor(C_MINT);
-        canvas->setCursor(30, 6);
-        canvas->print("Buddy venceu! Toque p/ jogar");
+static void placeVelhaMove(int idx, unsigned long now) {
+    if (idx < 0 || idx >= 9 || tttBoard[idx] != 0 || tttBuddyTurn || tttWinner != 0) return;
+    tttBoard[idx] = 1;
+    sendSfx("CLICK");
+    tttWinner = checkTttWinner();
+    if (tttWinner == 1) {
+        tttWinsUser++;
+        addLove(3);
+        spawnHeartBurst(120, CANVAS_Y + 110, 10);
+        ledFx.flash(40, 28, 4, 350);
+        sendSfx("CLEAR");
+        broadcastCurrentState();
+    } else if (tttWinner == 3) {
+        sendSfx("PAUSE");
     } else {
-        canvas->setTextColor(C_CYAN);
-        canvas->setCursor(44, 6);
-        canvas->print("Empate! Toque p/ jogar");
+        tttBuddyTurn = true;
+        tttBuddyThinkMs = now + 420;
+    }
+}
+
+static void renderVelhaFrame(GFXcanvas16& c, unsigned long now) {
+    c.fillScreen(C_BG);
+    drawBuddyTopBar(c, now);
+
+    c.setTextSize(1);
+    c.setTextColor(C_GOLD);
+    c.setCursor(10, CANVAS_Y + 4);
+    c.printf("VOCE %d x %d BUDDY", tttWinsUser, tttWinsBuddy);
+
+    if (tttWinner == 0) {
+        c.setTextColor(tttBuddyTurn ? C_MINT : C_PINK);
+        c.setCursor(132, CANVAS_Y + 4);
+        c.print(tttBuddyTurn ? "Buddy pensando..." : "Sua vez!");
+    } else if (tttWinner == 1) {
+        drawCenteredText(c, "VOCE GANHOU! Toque/Enter", 120, CANVAS_Y + 17, 1, C_GOLD);
+    } else if (tttWinner == 2) {
+        drawCenteredText(c, "Buddy venceu! Toque/Enter", 120, CANVAS_Y + 17, 1, C_MINT);
+    } else {
+        drawCenteredText(c, "Empate! Toque/Enter", 120, CANVAS_Y + 17, 1, C_CYAN);
     }
 
-    int gx = 30, gy = 26, cell = 60;
-    // Grid lines
+    int gx = 30, gy = CANVAS_Y + 34, cell = 60;
     for (int i = 1; i <= 2; i++) {
-        canvas->fillRect(gx + i * cell - 2, gy, 4, cell * 3, THEMES[themeIdx].eyeDark);
-        canvas->fillRect(gx, gy + i * cell - 2, cell * 3, 4, THEMES[themeIdx].eyeDark);
+        c.fillRect(gx + i * cell - 2, gy, 4, cell * 3, THEMES[themeIdx].eyeDark);
+        c.fillRect(gx, gy + i * cell - 2, cell * 3, 4, THEMES[themeIdx].eyeDark);
     }
 
+    bool pcOn = isPcConnected(now);
     for (int i = 0; i < 9; i++) {
-        int r = i / 3, c = i % 3;
-        int cx = gx + c * cell + cell / 2;
+        int r = i / 3, col = i % 3;
+        int cx = gx + col * cell + cell / 2;
         int cy = gy + r * cell + cell / 2;
-        if (tttBoard[i] == 1) drawHeart(*canvas, cx, cy, 18, C_PINK);
-        else if (tttBoard[i] == 2) drawSparkleStar(*canvas, cx, cy, 20, C_MINT);
+        if (pcOn && tttWinner == 0 && i == tttCursor) {
+            c.drawRoundRect(gx + col * cell + 3, gy + r * cell + 3, cell - 6, cell - 6, 6, C_WHITE);
+        }
+        if (tttBoard[i] == 1) drawHeart(c, cx, cy, 18, C_PINK);
+        else if (tttBoard[i] == 2) drawSparkleStar(c, cx, cy, 20, C_MINT);
     }
 
-    updateAndDrawParticles();
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+    updateAndDrawParticles(c);
+    drawBuddyDock(c);
+    ledFx.update(now, THEMES[themeIdx].ledR, THEMES[themeIdx].ledG, THEMES[themeIdx].ledB, tttWinner == 1);
 }
 
-// ===== Activity 4: Memória das Cores (Simon + LED RGB) =====
-static void startMemoryGame() {
-    appMode = MODE_MEMORY;
-    speechActive = false;
-    memLen = 1;
-    memSeq[0] = random(0, 4);
-    memShowIdx = 0;
-    memInputIdx = 0;
-    memPhase = 0;
-    memLitPad = memSeq[0];
-    memTimerMs = millis() + 550;
-    dockDirty = true;
-}
-
-static void renderMemoryFrame(unsigned long now) {
-    // Advance Simon state machine
-    if (memPhase == 0 && now >= memTimerMs) {
-        memLitPad = -1;
-        memPhase = 1;
-        memTimerMs = now + 220;
-    } else if (memPhase == 1 && now >= memTimerMs) {
-        memShowIdx++;
-        if (memShowIdx < memLen) {
-            memLitPad = memSeq[memShowIdx];
-            memPhase = 0;
-            memTimerMs = now + 500;
-        } else {
-            memLitPad = -1;
-            memInputIdx = 0;
-            memPhase = 2;
-        }
-    } else if (memPhase == 2 && memLitPad >= 0 && now >= memTimerMs) {
-        memLitPad = -1;
-    } else if (memPhase == 3 && now >= memTimerMs) {
-        if (memLen < MAX_MEM_SEQ) {
-            memSeq[memLen++] = random(0, 4);
-        }
-        memShowIdx = 0;
-        memLitPad = memSeq[0];
-        memPhase = 0;
-        memTimerMs = now + 520;
-    }
-
-    canvas->fillScreen(C_BLACK);
-    canvas->setTextSize(1);
-    canvas->setTextColor(C_WHITE);
-    canvas->setCursor(10, 6);
-    if (memPhase <= 1) canvas->printf("OBSERVE!  Nivel:%d", memLen);
-    else if (memPhase == 2) canvas->printf("SUA VEZ!  Nivel:%d", memLen);
-    else if (memPhase == 3) canvas->print("ACERTOU!! Proximo...");
-    else canvas->print("Ops! Toque p/ recomecar");
-    canvas->setTextColor(C_GOLD);
-    canvas->setCursor(184, 6);
-    canvas->printf("Rec:%lu", (unsigned long)bestMemScore);
-
-    // 2x2 glowing crystals
-    for (int i = 0; i < 4; i++) {
-        int col = i % 2, row = i / 2;
-        int x = 14 + col * 110;
-        int y = 26 + row * 98;
-        int w = 102, h = 88;
-        bool lit = (memLitPad == i);
-        uint16_t fillCol = lit ? MEM_COLS[i] : rgb565(26, 20, 38);
-        canvas->fillRoundRect(x, y, w, h, 14, fillCol);
-        canvas->drawRoundRect(x, y, w, h, 14, MEM_COLS[i]);
-        canvas->drawRoundRect(x + 1, y + 1, w - 2, h - 2, 13, MEM_COLS[i]);
-        if (lit) {
-            drawSparkleStar(*canvas, x + w / 2, y + h / 2, 20, C_WHITE);
-        } else {
-            canvas->fillCircle(x + w / 2, y + h / 2, 12, MEM_COLS[i]);
-        }
-    }
-
-    updateAndDrawParticles();
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
-}
-
-// ===== Activity 5: Cristal das Respostas Mágicas (Oráculo) =====
-static void startOracle() {
+// ===== Activity 6: Cristal das Respostas Magicas =====
+static void startOracleMode() {
     appMode = MODE_ORACLE;
     speechActive = false;
     oracleState = 0;
-    dockDirty = true;
+    sendSfx("CLICK");
+    broadcastCurrentState();
 }
 
-static void renderOracleFrame(unsigned long now) {
+static void triggerOracleConsult(unsigned long now) {
+    if (oracleState == 1) return;
+    oracleState = 1;
+    oracleUntilMs = now + 1000;
+    spawnSparkleBurst(120, CANVAS_Y + 96, 8, C_LILAC);
+    sendSfx("POWER");
+}
+
+static void renderOracleFrame(GFXcanvas16& c, unsigned long now) {
     float t = now * 0.001f;
-    canvas->fillScreen(C_BLACK);
+    c.fillScreen(C_BLACK);
+    drawBuddyTopBar(c, now);
 
     if (oracleState == 1 && now >= oracleUntilMs) {
         oracleState = 2;
         oracleAnsIdx = random(0, NUM_ORACLE);
         addLove(1);
-        spawnSparkleBurst(120, 102, 10, C_GOLD);
+        spawnSparkleBurst(120, CANVAS_Y + 102, 12, C_GOLD);
+        sendSfx("BONUS");
     }
 
     int shakeX = (oracleState == 1) ? (int)(sinf(t * 36.0f) * 8.0f) : 0;
     int shakeY = (oracleState == 1) ? (int)(cosf(t * 30.0f) * 5.0f) : (int)(sinf(t * 2.5f) * 3.0f);
-    int cx = 120 + shakeX, cy = 96 + shakeY;
+    int cx = 120 + shakeX, cy = CANVAS_Y + 94 + shakeY;
 
-    // Mystical aura rings
-    canvas->drawCircle(cx, cy, 62 + (int)(sinf(t * 4.0f) * 3.0f), rgb565(65, 25, 95));
-    canvas->fillCircle(cx, cy, 56, C_LILAC);
-    canvas->fillCircle(cx, cy, 48, rgb565(85, 25, 145));
-    canvas->fillCircle(cx - 18, cy - 22, 11, rgb565(225, 185, 255));
-    canvas->fillCircle(cx - 21, cy - 25, 5, C_WHITE);
+    c.drawCircle(cx, cy, 60 + (int)(sinf(t * 4.0f) * 3.0f), rgb565(65, 25, 95));
+    c.fillCircle(cx, cy, 54, C_LILAC);
+    c.fillCircle(cx, cy, 46, rgb565(85, 25, 145));
+    c.fillCircle(cx - 17, cy - 20, 10, rgb565(225, 185, 255));
+    c.fillCircle(cx - 20, cy - 23, 5, C_WHITE);
 
-    // Golden pedestal
-    canvas->fillRoundRect(74, 152, 92, 14, 6, C_GOLD);
-    canvas->fillRoundRect(88, 144, 64, 10, 4, rgb565(220, 170, 40));
+    c.fillRoundRect(74, CANVAS_Y + 150, 92, 14, 6, C_GOLD);
+    c.fillRoundRect(88, CANVAS_Y + 142, 64, 10, 4, rgb565(220, 170, 40));
 
-    canvas->setTextSize(1);
+    c.setTextSize(1);
     if (oracleState == 0) {
-        drawSparkleStar(*canvas, cx, cy, 16, C_GOLD);
-        canvas->setTextColor(C_MINT);
-        canvas->setCursor(26, 178);
-        canvas->print("Faca uma pergunta de SIM/NAO");
-        canvas->setTextColor(C_PINK);
-        canvas->setCursor(44, 194);
-        canvas->print("e toque no Cristal Magico!");
+        drawSparkleStar(c, cx, cy, 16, C_GOLD);
+        drawCenteredText(c, "Faca uma pergunta de SIM/NAO", 120, CANVAS_Y + 178, 1, C_MINT);
+        drawCenteredText(c, "e toque no Cristal ou Enter!", 120, CANVAS_Y + 194, 1, C_PINK);
     } else if (oracleState == 1) {
-        drawSparkleStar(*canvas, cx, cy, 20 + (int)(sinf(t * 20.0f) * 4), C_CYAN);
-        canvas->setTextColor(C_GOLD);
-        canvas->setCursor(54, 186);
-        canvas->print("Consultando as estrelas...");
+        drawSparkleStar(c, cx, cy, 20 + (int)(sinf(t * 20.0f) * 4), C_CYAN);
+        drawCenteredText(c, "Consultando as estrelas...", 120, CANVAS_Y + 186, 1, C_GOLD);
     } else {
-        // Revealed answer!
-        drawSparkleStar(*canvas, cx, cy - 16, 10, C_GOLD);
+        drawSparkleStar(c, cx, cy - 16, 10, C_GOLD);
         const char* ans = ORACLE_ANSWERS[oracleAnsIdx];
         int len = strlen(ans);
         int bw = max(140, len * 6 + 24);
         int bx = (SCREEN_W - bw) / 2;
-        canvas->fillRoundRect(bx, 174, bw, 28, 10, rgb565(45, 16, 65));
-        canvas->drawRoundRect(bx, 174, bw, 28, 10, C_MINT);
-        canvas->setTextColor(C_WHITE);
-        canvas->setCursor(120 - (len * 6) / 2, 184);
-        canvas->print(ans);
-        canvas->setTextColor(C_PINK);
-        canvas->setCursor(50, 208);
-        canvas->print("Toque p/ outra pergunta!");
+        c.fillRoundRect(bx, CANVAS_Y + 174, bw, 28, 10, rgb565(45, 16, 65));
+        c.drawRoundRect(bx, CANVAS_Y + 174, bw, 28, 10, C_MINT);
+        drawCenteredText(c, ans, 120, CANVAS_Y + 184, 1, C_WHITE);
+        drawCenteredText(c, "Toque/Enter p/ outra!", 120, CANVAS_Y + 208, 1, C_PINK);
     }
 
-    updateAndDrawParticles();
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+    updateAndDrawParticles(c);
+    drawBuddyDock(c);
+    ledFx.update(now, 24, 8, 36, oracleState == 1);
 }
 
-// ===== Activity 6: Modo Abajur / Céu Estrelado =====
-static void startNightLight() {
-    appMode = MODE_NIGHTLIGHT;
+// ===== Activity 7: Abajur Ceu Estrelado =====
+static void startAbajurMode() {
+    appMode = MODE_ABAJUR;
     speechActive = false;
     for (int i = 0; i < 24; i++) {
-        nightStars[i] = {(float)random(8, SCREEN_W - 8), (float)random(12, CANVAS_H - 32), (uint8_t)random(0, 60), (uint8_t)random(1, 4)};
+        nightStars[i] = {(float)random(8, SCREEN_W - 8), (float)random(CANVAS_Y + 12, DOCK_Y - 32), (uint8_t)random(0, 60), (uint8_t)random(1, 4)};
     }
     shootActive = false;
     nextShootMs = millis() + 1200;
-    dockDirty = true;
+    sendSfx("CLICK");
+    broadcastCurrentState();
 }
 
-static void renderNightLightFrame(unsigned long now) {
+static void renderAbajurFrame(GFXcanvas16& c, unsigned long now) {
     float t = now * 0.001f;
-    // Soft night gradient
     uint16_t bg = (nightPalette == 0) ? rgb565(22, 6, 18)
                 : (nightPalette == 1) ? rgb565(6, 22, 18)
                 : (nightPalette == 2) ? rgb565(14, 8, 28)
                 : rgb565((uint8_t)(12 + 10 * sinf(t)), (uint8_t)(10 + 10 * sinf(t + 2.0f)), (uint8_t)(16 + 10 * sinf(t + 4.0f)));
-    canvas->fillScreen(bg);
+    c.fillScreen(bg);
+    drawBuddyTopBar(c, now);
 
     uint16_t starCol = (nightPalette == 0) ? C_PINK : (nightPalette == 1 ? C_MINT : (nightPalette == 2 ? C_LILAC : C_GOLD));
-
-    // Twinkling stars
     for (int i = 0; i < 24; i++) {
         float tw = 0.5f + 0.5f * sinf(t * 2.5f + nightStars[i].phase);
         if (tw > 0.35f) {
             int sx = (int)nightStars[i].x, sy = (int)nightStars[i].y;
-            if (nightStars[i].size >= 3 && tw > 0.7f) drawSparkleStar(*canvas, sx, sy, 5, starCol);
-            else canvas->fillCircle(sx, sy, nightStars[i].size / 2, (tw > 0.7f) ? C_WHITE : starCol);
+            if (nightStars[i].size >= 3 && tw > 0.7f) drawSparkleStar(c, sx, sy, 5, starCol);
+            else c.fillCircle(sx, sy, nightStars[i].size / 2, (tw > 0.7f) ? C_WHITE : starCol);
         }
     }
 
-    // Shooting star!
     if (!shootActive && now >= nextShootMs) {
         shootActive = true;
         shootX = (float)random(10, 120);
-        shootY = (float)random(14, 70);
-        shootVx = 5.5f;
-        shootVy = 2.6f;
+        shootY = (float)random(CANVAS_Y + 14, CANVAS_Y + 70);
+        shootVx = 5.5f; shootVy = 2.6f;
     }
     if (shootActive) {
-        canvas->drawLine((int)shootX, (int)shootY, (int)(shootX - shootVx * 4), (int)(shootY - shootVy * 4), starCol);
-        canvas->fillCircle((int)shootX, (int)shootY, 2, C_WHITE);
-        shootX += shootVx;
-        shootY += shootVy;
-        if (shootX > SCREEN_W + 25 || shootY > CANVAS_H) {
+        c.drawLine((int)shootX, (int)shootY, (int)(shootX - shootVx * 4), (int)(shootY - shootVy * 4), starCol);
+        c.fillCircle((int)shootX, (int)shootY, 2, C_WHITE);
+        shootX += shootVx; shootY += shootVy;
+        if (shootX > SCREEN_W + 25 || shootY > DOCK_Y) {
             shootActive = false;
             nextShootMs = now + random(2500, 5500);
         }
     }
 
-    // Glowing cute sleeping crescent moon!
-    int mx = 120, my = 104 + (int)(sinf(t * 1.4f) * 4.0f);
-    canvas->fillCircle(mx, my, 36, C_GOLD);
-    canvas->fillCircle(mx + 14, my - 10, 30, bg);
-    // Cute tiny eye & blush on the moon!
-    canvas->drawFastHLine(mx - 20, my + 2, 8, rgb565(120, 75, 10));
-    canvas->fillCircle(mx - 22, my + 8, 3, C_PINK);
+    int mx = 120, my = CANVAS_Y + 104 + (int)(sinf(t * 1.4f) * 4.0f);
+    c.fillCircle(mx, my, 36, C_GOLD);
+    c.fillCircle(mx + 14, my - 10, 30, bg);
+    c.drawFastHLine(mx - 20, my + 2, 8, rgb565(120, 75, 10));
+    c.fillCircle(mx - 22, my + 8, 3, C_PINK);
 
-    canvas->setTextSize(1);
-    canvas->setTextColor(C_WHITE);
-    canvas->setCursor(24, 198);
-    canvas->printf("Abajur: %s (toque p/ mudar)", NIGHT_NAMES[nightPalette]);
+    char abBuf[40];
+    snprintf(abBuf, sizeof(abBuf), "Abajur: %s (toque/Enter)", NIGHT_NAMES[nightPalette]);
+    drawCenteredText(c, abBuf, 120, CANVAS_Y + 200, 1, C_WHITE);
+    drawBuddyDock(c);
 
-    tft.drawRGBBitmap(0, CANVAS_Y, canvas->getBuffer(), SCREEN_W, CANVAS_H);
+    float b = 0.55f + 0.45f * sinf(now * 0.0018f);
+    if (nightPalette == 0) ledFx.solid((uint8_t)(42 * b), (uint8_t)(8 * b), (uint8_t)(24 * b));
+    else if (nightPalette == 1) ledFx.solid((uint8_t)(8 * b), (uint8_t)(42 * b), (uint8_t)(20 * b));
+    else if (nightPalette == 2) ledFx.solid((uint8_t)(26 * b), (uint8_t)(8 * b), (uint8_t)(42 * b));
+    else ledFx.update(now, 0, 0, 0, true);
 }
 
-// ===== RGB LED Controller =====
-static void updateRgbLed(unsigned long now) {
-    if (appMode == MODE_MEMORY) {
-        if (memLitPad >= 0 && memLitPad < 4) {
-            neopixelWrite(PIN_RGB, MEM_LED[memLitPad][0], MEM_LED[memLitPad][1], MEM_LED[memLitPad][2]);
-        } else {
-            neopixelWrite(PIN_RGB, 2, 2, 4);
-        }
+// ===== Screen: Unified Game Over + 3-Letter Initials Picker =====
+static void handleGameOver(const TouchEvent& ev, const PcInput& pc, bool bootPressed) {
+    if (bootPressed || pc.cmd == KEY_ESC) {
+        enterMenu();
         return;
     }
-    if (appMode == MODE_NIGHTLIGHT) {
-        float b = 0.55f + 0.45f * sinf(now * 0.0018f);
-        if (nightPalette == 0) neopixelWrite(PIN_RGB, (uint8_t)(42 * b), (uint8_t)(8 * b), (uint8_t)(24 * b));
-        else if (nightPalette == 1) neopixelWrite(PIN_RGB, (uint8_t)(8 * b), (uint8_t)(42 * b), (uint8_t)(20 * b));
-        else if (nightPalette == 2) neopixelWrite(PIN_RGB, (uint8_t)(26 * b), (uint8_t)(8 * b), (uint8_t)(42 * b));
-        else {
-            float t = now * 0.0009f;
-            neopixelWrite(PIN_RGB, (uint8_t)(22 + 20 * sinf(t)), (uint8_t)(22 + 20 * sinf(t + 2.09f)), (uint8_t)(22 + 20 * sinf(t + 4.18f)));
+
+    if (isNewRecord && !recordSaved) {
+        if (pc.cmd == KEY_LEFT)  { editCursor = (editCursor + 2) % 3; sendSfx("CLICK"); }
+        else if (pc.cmd == KEY_RIGHT) { editCursor = (editCursor + 1) % 3; sendSfx("CLICK"); }
+        else if (pc.cmd == KEY_UP) {
+            editInitials[editCursor] = (editInitials[editCursor] == 'Z') ? 'A' : (char)(editInitials[editCursor] + 1);
+            sendSfx("CLICK");
+        } else if (pc.cmd == KEY_DOWN) {
+            editInitials[editCursor] = (editInitials[editCursor] == 'A') ? 'Z' : (char)(editInitials[editCursor] - 1);
+            sendSfx("CLICK");
+        } else if (pc.cmd == KEY_CHAR) {
+            editInitials[editCursor] = pc.ch;
+            editCursor = min(2, editCursor + 1);
+            sendSfx("CLICK");
+        } else if (pc.cmd == KEY_BS) {
+            editCursor = max(0, editCursor - 1);
+            sendSfx("CLICK");
+        } else if (pc.cmd == KEY_OK) {
+            savedRankPos = ranking.insertScore(lastGame, lastScore, lastMeta, editInitials);
+            recordSaved = true;
+            ledFx.flash(40, 30, 0, 350);
+            sendSfx("BONUS");
+            return;
+        }
+    } else {
+        if (pc.cmd == KEY_OK) {
+            if (lastGame == GAME_SNAKE)      { snakeGame.start(snakeGame.portalMode); appMode = MODE_SNAKE; }
+            else if (lastGame == GAME_PAC)   { pacGame.start(); appMode = MODE_PAC; }
+            else if (lastGame == GAME_GENIUS){ geniusGame.start(); appMode = MODE_GENIUS; }
+            else                             { startStarsGame(); }
+            return;
+        } else if (pc.cmd == KEY_3) {
+            enterRanking(lastGame);
+            return;
+        }
+    }
+
+    if (!ev.tapped) return;
+    int x = ev.tapX, y = ev.tapY;
+
+    if (isNewRecord && !recordSaved) {
+        const int colX[3] = { 36, 98, 160 };
+        for (int i = 0; i < 3; ++i) {
+            if (x >= colX[i] && x <= colX[i] + 44) {
+                editCursor = i;
+                if (y >= 126 && y <= 156) {
+                    editInitials[i] = (editInitials[i] == 'Z') ? 'A' : (char)(editInitials[i] + 1);
+                    sendSfx("CLICK"); return;
+                }
+                if (y >= 192 && y <= 224) {
+                    editInitials[i] = (editInitials[i] == 'A') ? 'Z' : (char)(editInitials[i] - 1);
+                    sendSfx("CLICK"); return;
+                }
+            }
+        }
+        if (x >= 36 && x <= 204 && y >= 236 && y <= 274) {
+            savedRankPos = ranking.insertScore(lastGame, lastScore, lastMeta, editInitials);
+            recordSaved = true;
+            ledFx.flash(40, 30, 0, 350);
+            sendSfx("BONUS");
+            return;
         }
         return;
     }
 
+    if (x >= 28 && x <= 212 && y >= 196 && y <= 232) {
+        if (lastGame == GAME_SNAKE)      { snakeGame.start(snakeGame.portalMode); appMode = MODE_SNAKE; }
+        else if (lastGame == GAME_PAC)   { pacGame.start(); appMode = MODE_PAC; }
+        else if (lastGame == GAME_GENIUS){ geniusGame.start(); appMode = MODE_GENIUS; }
+        else                             { startStarsGame(); }
+    } else if (x >= 28 && x <= 116 && y >= 242 && y <= 278) {
+        enterRanking(lastGame);
+    } else if (x >= 124 && x <= 212 && y >= 242 && y <= 278) {
+        enterMenu();
+    }
+}
+
+static void renderGameOver(GFXcanvas16& c, unsigned long now) {
+    drawBgStarfield(c);
+    c.fillRoundRect(16, 16, 208, 288, 12, C_PANEL);
+    c.drawRoundRect(16, 16, 208, 288, 12, isNewRecord ? C_GOLD : C_RED);
+
+    drawCenteredText(c, isNewRecord ? "NOVO RECORDE!" : "GAME OVER", 120, 30, 2, isNewRecord ? C_GOLD : C_RED);
+    const char* gName = (lastGame == GAME_SNAKE) ? "NEON SNAKE"
+                      : (lastGame == GAME_PAC) ? "PAC-NEON"
+                      : (lastGame == GAME_GENIUS) ? "GENIUS" : "PEGUE ESTRELAS";
+    drawCenteredText(c, gName, 120, 56, 1, C_CYAN);
+
+    char scoreBuf[24];
+    snprintf(scoreBuf, sizeof(scoreBuf), "%lu PTS", (unsigned long)lastScore);
+    drawCenteredText(c, scoreBuf, 120, 74, 2, C_WHITE);
+
+    char metaBuf[28];
+    if (lastGame == GAME_SNAKE)       snprintf(metaBuf, sizeof(metaBuf), "Tamanho: %u segmentos", lastMeta);
+    else if (lastGame == GAME_PAC)    snprintf(metaBuf, sizeof(metaBuf), "Fase alcancada: %u", lastMeta);
+    else if (lastGame == GAME_GENIUS) snprintf(metaBuf, sizeof(metaBuf), "Nivel alcancado: %u", lastMeta);
+    else                              snprintf(metaBuf, sizeof(metaBuf), "Estrelas pegas: %u", lastMeta);
+    drawCenteredText(c, metaBuf, 120, 98, 1, C_SILVER);
+
+    if (isNewRecord && !recordSaved) {
+        drawCenteredText(c, "ESCOLHA SUAS INICIAIS:", 120, 114, 1, C_GOLD);
+        const int colX[3] = { 36, 98, 160 };
+        for (int i = 0; i < 3; ++i) {
+            int cx = colX[i] + 22;
+            c.fillRoundRect(colX[i], 128, 44, 26, 5, C_BG);
+            c.drawRoundRect(colX[i], 128, 44, 26, 5, C_CYAN);
+            c.fillTriangle(cx, 134, cx - 7, 146, cx + 7, 146, C_CYAN);
+
+            bool sel = (i == editCursor);
+            c.fillRoundRect(colX[i], 158, 44, 32, 6, sel ? C_PANEL_HI : C_BG_DARK);
+            c.drawRoundRect(colX[i], 158, 44, 32, 6, sel ? C_WHITE : C_GOLD);
+            char chStr[2] = { editInitials[i], '\0' };
+            drawCenteredText(c, chStr, cx, 167, 2, C_WHITE);
+
+            c.fillRoundRect(colX[i], 194, 44, 26, 5, C_BG);
+            c.drawRoundRect(colX[i], 194, 44, 26, 5, C_CYAN);
+            c.fillTriangle(cx, 214, cx - 7, 202, cx + 7, 202, C_CYAN);
+        }
+        drawNeonButton(c, 36, 236, 168, 38, "SALVAR NO RANKING", C_GREEN, C_BG, C_GREEN, 1);
+    } else {
+        if (recordSaved && savedRankPos >= 0) {
+            char rankMsg[28];
+            snprintf(rankMsg, sizeof(rankMsg), "SALVO EM #%d (%s)!", savedRankPos + 1, editInitials);
+            drawCenteredText(c, rankMsg, 120, 134, 1, C_GREEN);
+        } else {
+            char hiMsg[28];
+            snprintf(hiMsg, sizeof(hiMsg), "Recorde atual: %lu", (unsigned long)ranking.bestScore(lastGame));
+            drawCenteredText(c, hiMsg, 120, 134, 1, C_GOLD);
+        }
+        drawNeonButton(c, 28, 196, 184, 38, "JOGAR DE NOVO", C_GREEN, C_BG, C_WHITE, 2);
+        drawNeonButton(c, 28, 244, 88, 34, "RANKING", C_GOLD, C_BG, C_GOLD, 1);
+        drawNeonButton(c, 124, 244, 88, 34, "MENU", C_PINK, C_BG, C_WHITE, 1);
+    }
+    ledFx.update(now, isNewRecord ? 32 : 28, isNewRecord ? 24 : 2, isNewRecord ? 4 : 6, isNewRecord);
+}
+
+// ===== Screen: Unified 4-Tab Hall da Fama Top 5 =====
+static void handleRanking(const TouchEvent& ev, const PcInput& pc, bool bootPressed) {
+    if (bootPressed || pc.cmd == KEY_ESC || pc.cmd == KEY_OK) {
+        enterMenu();
+        return;
+    }
+    if (pc.cmd == KEY_LEFT)  { rankTab = (GameId)((rankTab + GAME_COUNT - 1) % GAME_COUNT); confirmReset = false; sendSfx("CLICK"); }
+    if (pc.cmd == KEY_RIGHT) { rankTab = (GameId)((rankTab + 1) % GAME_COUNT); confirmReset = false; sendSfx("CLICK"); }
+
+    if (!ev.tapped) return;
+    int x = ev.tapX, y = ev.tapY;
+
+    if (y >= 40 && y <= 74) {
+        int t = constrain((x - 8) / 56, 0, GAME_COUNT - 1);
+        rankTab = (GameId)t;
+        confirmReset = false;
+        sendSfx("CLICK");
+        return;
+    }
+    if (x >= 14 && x <= 136 && y >= 268 && y <= 310) {
+        enterMenu();
+        return;
+    }
+    if (x >= 142 && x <= 226 && y >= 268 && y <= 310) {
+        if (!confirmReset) {
+            confirmReset = true;
+            sendSfx("CLICK");
+        } else {
+            ranking.resetAll();
+            confirmReset = false;
+            sendSfx("DIE");
+            ledFx.flash(36, 4, 4, 260);
+        }
+    }
+}
+
+static void renderRanking(GFXcanvas16& c, unsigned long now) {
+    drawBgStarfield(c);
+    drawCenteredText(c, "HALL DA FAMA", 120, 12, 2, C_GOLD);
+
+    static constexpr const char* TAB_LBL[4] = { "SNAKE", "PAC", "GENIUS", "ESTREL" };
+    static constexpr uint16_t    TAB_COL[4] = { C_GREEN, C_YELLOW, C_MAGENTA, C_GOLD };
+
+    for (int i = 0; i < 4; ++i) {
+        bool act = (rankTab == i);
+        drawNeonButton(c, 8 + i * 57, 42, 54, 28, TAB_LBL[i],
+                       act ? TAB_COL[i] : C_GRAY, act ? C_PANEL_HI : C_PANEL,
+                       act ? TAB_COL[i] : C_SILVER, 1);
+    }
+
+    c.fillRoundRect(14, 78, 212, 182, 10, C_PANEL);
+    c.drawRoundRect(14, 78, 212, 182, 10, TAB_COL[rankTab]);
+
+    const uint16_t rankCols[5] = { C_GOLD, C_SILVER, C_BRONZE, C_CYAN, C_GRAY };
+    for (int i = 0; i < ArcadeRanking::TOP_N; ++i) {
+        const ScoreEntry& e = ranking.boards[rankTab][i];
+        int ry = 90 + i * 33;
+        c.fillRoundRect(22, ry, 196, 26, 5, (i == 0) ? C_PANEL_HI : C_BG);
+        c.drawRoundRect(22, ry, 196, 26, 5, rankCols[i]);
+
+        c.setTextSize(1);
+        c.setTextColor(rankCols[i]);
+        c.setCursor(30, ry + 9);
+        c.printf("#%d", i + 1);
+
+        c.setTextColor(C_WHITE);
+        c.setCursor(54, ry + 9);
+        c.print(e.name);
+
+        if (e.score > 0) {
+            c.setTextColor(C_SILVER);
+            c.setCursor(92, ry + 9);
+            if (rankTab == GAME_SNAKE)       c.printf("L%u", e.meta);
+            else if (rankTab == GAME_PAC)    c.printf("F%u", e.meta);
+            else if (rankTab == GAME_GENIUS) c.printf("N%u", e.meta);
+            else                             c.printf("E%u", e.meta);
+
+            c.setTextColor(rankCols[i]);
+            char sb[16];
+            snprintf(sb, sizeof(sb), "%lu", (unsigned long)e.score);
+            c.setCursor(208 - (int)strlen(sb) * 6, ry + 9);
+            c.print(sb);
+        } else {
+            c.setTextColor(C_GRAY);
+            c.setCursor(132, ry + 9);
+            c.print("---");
+        }
+    }
+
+    drawNeonButton(c, 14, 270, 120, 36, "VOLTAR", C_CYAN, C_PANEL, C_WHITE, 1);
+    drawNeonButton(c, 144, 270, 82, 36, confirmReset ? "CONFIRMA?" : "ZERAR",
+                   C_RED, confirmReset ? C_RED : C_PANEL, C_WHITE, 1);
+
+    ledFx.update(now, 32, 22, 4, false);
+}
+
+// ===== Buddy LED Controller (when in Buddy Face / Menu) =====
+static void updateBuddyRgbLed(unsigned long now) {
     const Theme& th = THEMES[themeIdx];
     float s = 0.55f + 0.45f * sinf(now * 0.003f);
-
     if (mood == MOOD_SLEEP) {
         uint8_t b = (uint8_t)(4 + 8 * (0.5f + 0.5f * sinf(now * 0.0015f)));
-        neopixelWrite(PIN_RGB, b / 2, 0, b);
+        ledFx.solid(b / 2, 0, b);
     } else if (mood == MOOD_THINKING) {
         float p = 0.35f + 0.65f * (0.5f + 0.5f * sinf(now * 0.009f));
-        neopixelWrite(PIN_RGB, (uint8_t)(10 * p), (uint8_t)(24 * p), (uint8_t)(34 * p));
+        ledFx.solid((uint8_t)(10 * p), (uint8_t)(24 * p), (uint8_t)(34 * p));
     } else if (mood == MOOD_HAPPY || mood == MOOD_WELCOME || mood == MOOD_KISS || mood == MOOD_SHY) {
-        neopixelWrite(PIN_RGB, (uint8_t)(38 * s), (uint8_t)(6 * s), (uint8_t)(22 * s));
+        ledFx.solid((uint8_t)(38 * s), (uint8_t)(6 * s), (uint8_t)(22 * s));
     } else if (mood == MOOD_STARRY || mood == MOOD_EATING || mood == MOOD_JUMP) {
         uint8_t phase = (now / 130) % 3;
-        if (phase == 0) neopixelWrite(PIN_RGB, 34, 8, 22);
-        else if (phase == 1) neopixelWrite(PIN_RGB, 8, 34, 18);
-        else neopixelWrite(PIN_RGB, 32, 24, 4);
+        if (phase == 0) ledFx.solid(34, 8, 22);
+        else if (phase == 1) ledFx.solid(8, 34, 18);
+        else ledFx.solid(32, 24, 4);
     } else if (mood == MOOD_DIZZY) {
         uint8_t phase = (now / 100) % 3;
-        if (phase == 0) neopixelWrite(PIN_RGB, 24, 6, 32);
-        else if (phase == 1) neopixelWrite(PIN_RGB, 6, 28, 30);
-        else neopixelWrite(PIN_RGB, 30, 22, 4);
+        if (phase == 0) ledFx.solid(24, 6, 32);
+        else if (phase == 1) ledFx.solid(6, 28, 30);
+        else ledFx.solid(30, 22, 4);
     } else if (mood == MOOD_GIGGLE || mood == MOOD_WINK) {
         uint8_t phase = (now / 120) % 2;
-        if (phase == 0) neopixelWrite(PIN_RGB, 32, 6, 20);
-        else neopixelWrite(PIN_RGB, 6, 28, 20);
+        if (phase == 0) ledFx.solid(32, 6, 20);
+        else ledFx.solid(6, 28, 20);
     } else if (mood == MOOD_HUNGRY) {
-        neopixelWrite(PIN_RGB, (uint8_t)(26 * s), (uint8_t)(10 * s), 0);
+        ledFx.solid((uint8_t)(26 * s), (uint8_t)(10 * s), 0);
     } else {
-        neopixelWrite(PIN_RGB, (uint8_t)(th.ledR * s), (uint8_t)(th.ledG * s), (uint8_t)(th.ledB * s));
+        ledFx.solid((uint8_t)(th.ledR * s), (uint8_t)(th.ledG * s), (uint8_t)(th.ledB * s));
     }
 }
 
-// ===== Serial Protocol Handler (Ollama AI Chat & Dad Messages — 100% preserved!) =====
-static Mood parseMoodName(const String& name) {
-    if (name == "HAPPY" || name == "FELIZ" || name == "CARINHO") return MOOD_HAPPY;
-    if (name == "STARRY" || name == "ESTRELAS") return MOOD_STARRY;
-    if (name == "GIGGLE" || name == "RISADA") return MOOD_GIGGLE;
-    if (name == "SURPRISED" || name == "SURPRESO") return MOOD_SURPRISED;
-    if (name == "SHY" || name == "VERGONHA") return MOOD_SHY;
-    if (name == "KISS" || name == "BEIJO") return MOOD_KISS;
-    if (name == "JUMP" || name == "PULO") return MOOD_JUMP;
-    if (name == "WINK" || name == "PISCADA") return MOOD_WINK;
-    if (name == "SLEEP" || name == "SONO") return MOOD_SLEEP;
-    if (name == "DIZZY" || name == "TONTO") return MOOD_DIZZY;
-    return MOOD_HAPPY;
-}
-
-static void handleSerialCommand(String cmd) {
-    cmd.trim();
-    if (cmd.length() == 0) return;
-
-    lastInteractionMs = millis();
-
-    if (cmd == "PING") {
-        Serial.printf("PONG|THEME=%u|ACC=%u|LOVE=%lu|BEST=%lu\n",
-                      themeIdx, accIdx, (unsigned long)lovePoints, (unsigned long)bestStarScore);
-        return;
-    }
-
-    if (cmd == "THINK") {
-        if (appMode != MODE_BUDDY) { appMode = MODE_BUDDY; dockDirty = true; }
-        speechActive = false;
-        setMood(MOOD_THINKING, 30000);
-        Serial.println("ACK:THINK");
-        return;
-    }
-
-    if (cmd.startsWith("SAY:")) {
-        if (appMode != MODE_BUDDY) { appMode = MODE_BUDDY; dockDirty = true; }
-        String payload = cmd.substring(4);
-        int sep = payload.indexOf('|');
-        Mood m = MOOD_HAPPY;
-        String text = payload;
-        if (sep >= 0) {
-            String mStr = payload.substring(0, sep);
-            mStr.toUpperCase();
-            m = parseMoodName(mStr);
-            text = payload.substring(sep + 1);
-        }
-        setSpeechText(text);
-        setMood(m, 9000);
-        addLove(2);
-        if (m == MOOD_KISS) spawnParticle(3, 132, 100, 0.5f, -1.5f, C_HOTPINK, 8, 32);
-        else if (m == MOOD_STARRY || m == MOOD_JUMP) spawnSparkleBurst(120, 74, 8, C_GOLD);
-        else spawnHeartBurst(120, 74, 6);
-        Serial.println("ACK:SAY");
-        return;
-    }
-
-    if (cmd.startsWith("THEME:")) {
-        int idx = cmd.substring(6).toInt();
-        if (idx >= 0 && idx < NUM_THEMES) {
-            themeIdx = idx;
-            topBarDirty = true;
-            dockDirty = true;
-            prefsDirty = true;
-            if (appMode == MODE_BUDDY) {
-                setMood(MOOD_STARRY, 1400);
-                showToast(THEMES[themeIdx].name, 1200);
-                spawnSparkleBurst(120, 95, 8, THEMES[themeIdx].eyeMain);
-            }
-        }
-        Serial.printf("ACK:THEME=%u\n", themeIdx);
-        return;
-    }
-
-    if (cmd.startsWith("ACC:")) {
-        int idx = cmd.substring(4).toInt();
-        if (idx >= 0 && idx < ACC_COUNT) {
-            accIdx = idx;
-            prefsDirty = true;
-            if (appMode != MODE_BUDDY) { appMode = MODE_BUDDY; dockDirty = true; }
-            setMood(MOOD_WINK, 1600);
-            showToast(ACC_NAMES[accIdx], 1400);
-            spawnSparkleBurst(120, 48, 8, THEMES[themeIdx].accent);
-        }
-        Serial.printf("ACK:ACC=%u\n", accIdx);
-        return;
-    }
-}
-
-static void pollSerial() {
-    while (Serial.available() > 0) {
-        char ch = (char)Serial.read();
-        if (ch == '\n' || ch == '\r') {
-            if (serialLineBuf.length() > 0) {
-                handleSerialCommand(serialLineBuf);
-                serialLineBuf = "";
-            }
-        } else if (serialLineBuf.length() < 600) {
-            serialLineBuf += ch;
-        }
-    }
-}
-
-// ===== Touch & Button Handlers =====
-static bool getScreenTouch(int& sx, int& sy) {
-    if (!ts.touched()) return false;
-    TS_Point p = ts.getPoint();
-    if (p.z < 350 || p.z > 3900) return false;
-    if (p.x < 100 || p.x > 4000 || p.y < 100 || p.y > 4000) return false;
-    sx = constrain(map(p.x, 250, 3850, 0, SCREEN_W - 1), 0, SCREEN_W - 1);
-    sy = constrain(map(p.y, 250, 3850, 0, SCREEN_H - 1), 0, SCREEN_H - 1);
-    return true;
-}
-
+// ===== Buddy Dock & Face Touch Handlers =====
 static void handleDockButton(int btn, unsigned long now) {
-    if (now - lastBtnMs < 260) return;
+    if (now - lastBtnMs < 240) return;
     lastBtnMs = now;
     lastInteractionMs = now;
     pressedBtn = btn;
     pressedBtnUntilMs = now + 180;
-    dockDirty = true;
+    sendSfx("CLICK");
 
     if (btn == 0) {
         speechActive = false;
@@ -1689,43 +1902,31 @@ static void handleDockButton(int btn, unsigned long now) {
         eatStep = 0;
         setMood(MOOD_EATING, 2500);
         showToast(FOOD_NAMES[foodIdx], 2000);
-        spawnSparkleBurst(120, 140, 6, C_GOLD);
+        spawnSparkleBurst(120, CANVAS_Y + 140, 6, C_GOLD);
+        sendSfx("EAT");
+        broadcastCurrentState();
     } else if (btn == 1) {
         themeIdx = (themeIdx + 1) % NUM_THEMES;
-        topBarDirty = true;
-        dockDirty = true;
         prefsDirty = true;
         if (appMode == MODE_BUDDY && mood != MOOD_SLEEP) {
             setMood(MOOD_STARRY, 1400);
             showToast(THEMES[themeIdx].name, 1200);
-            spawnSparkleBurst(120, 105, 8, THEMES[themeIdx].eyeMain);
+            spawnSparkleBurst(120, CANVAS_Y + 105, 8, THEMES[themeIdx].eyeMain);
         }
     } else if (btn == 2) {
-        if (appMode == MODE_BUDDY) {
-            appMode = MODE_MENU;
-            speechActive = false;
-        } else {
-            bool praiseDrawing = (appMode == MODE_DRAW && drewAnything);
-            appMode = MODE_BUDDY;
-            if (praiseDrawing) {
-                addLove(3);
-                setMood(MOOD_STARRY, 2200);
-                showToast("Que desenho lindo! <3", 2000);
-                spawnHeartBurst(120, 95, 9);
-            } else {
-                setMood(MOOD_HAPPY, 1400);
-            }
-        }
+        if (appMode == MODE_BUDDY) enterMenu();
+        else enterBuddyFace();
     } else if (btn == 3) {
         speechActive = false;
         appMode = MODE_BUDDY;
         if (mood == MOOD_SLEEP) {
             setMood(MOOD_HAPPY, 1800);
             showToast("Bom dia!", 1200);
-            spawnSparkleBurst(120, 100, 6, C_MINT);
+            spawnSparkleBurst(120, CANVAS_Y + 100, 6, C_MINT);
         } else {
             setMood(MOOD_SLEEP, 0);
         }
+        broadcastCurrentState();
     }
 }
 
@@ -1748,9 +1949,9 @@ static void finishFaceStroke(unsigned long now) {
 
     if (mood == MOOD_SLEEP) {
         setMood(MOOD_SURPRISED, 900);
-        dockDirty = true;
         showToast("Acordei!", 1000);
-        spawnSparkleBurst(strokeLastX, strokeLastY, 5, C_CYAN);
+        spawnSparkleBurst(strokeLastX, CANVAS_Y + strokeLastY, 5, C_CYAN);
+        sendSfx("CLICK");
         return;
     }
 
@@ -1759,7 +1960,8 @@ static void finishFaceStroke(unsigned long now) {
         addLove(2);
         setMood(MOOD_JUMP, 1500);
         showToast("Uhuuu!", 1400);
-        spawnSparkleBurst(120, 100, 10, C_GOLD);
+        spawnSparkleBurst(120, CANVAS_Y + 100, 10, C_GOLD);
+        sendSfx("POWER");
         return;
     }
 
@@ -1768,23 +1970,20 @@ static void finishFaceStroke(unsigned long now) {
         addLove(2);
         setMood(MOOD_HAPPY, 2200);
         showToast("Amei o carinho!", 1600);
-        spawnHeartBurst(120, 95, 9);
+        spawnHeartBurst(120, CANVAS_Y + 95, 9);
+        sendSfx("BONUS");
         return;
     }
 
     if (abs(netDx) > 42 && abs(netDx) > abs(netDy)) {
-        if (netDx > 0) {
-            accIdx = (accIdx + 1) % ACC_COUNT;
-            winkRightEye = true;
-        } else {
-            accIdx = (accIdx + ACC_COUNT - 1) % ACC_COUNT;
-            winkRightEye = false;
-        }
+        if (netDx > 0) { accIdx = (accIdx + 1) % ACC_COUNT; winkRightEye = true; }
+        else           { accIdx = (accIdx + ACC_COUNT - 1) % ACC_COUNT; winkRightEye = false; }
         prefsDirty = true;
         addLove(1);
         setMood(MOOD_WINK, 1800);
         showToast(ACC_NAMES[accIdx], 1600);
-        spawnSparkleBurst(120, 52, 8, THEMES[themeIdx].accent);
+        spawnSparkleBurst(120, CANVAS_Y + 52, 8, THEMES[themeIdx].accent);
+        sendSfx("CLICK");
         return;
     }
 
@@ -1795,67 +1994,202 @@ static void finishFaceStroke(unsigned long now) {
             addLove(3);
             setMood(MOOD_KISS, 2000);
             showToast("Beijinho! <3", 1700);
-            spawnParticle(3, 132, 138, 0.5f, -1.6f, C_HOTPINK, 9, 36);
-            spawnHeartBurst(132, 130, 5);
+            spawnParticle(3, 132, CANVAS_Y + 138, 0.5f, -1.6f, C_HOTPINK, 9, 36);
+            spawnHeartBurst(132, CANVAS_Y + 130, 5);
+            sendSfx("BONUS");
         } else {
             lastTapMs = now;
             addLove(1);
             if (strokeStartY >= 60 && strokeStartY <= 145) {
                 setMood(MOOD_GIGGLE, 1400);
                 showToast("Hihihi!", 1100);
-                spawnSparkleBurst(strokeStartX, strokeStartY, 6, THEMES[themeIdx].accent);
+                spawnSparkleBurst(strokeStartX, CANVAS_Y + strokeStartY, 6, THEMES[themeIdx].accent);
             } else {
                 setMood(MOOD_HAPPY, 1700);
-                spawnHeartBurst(strokeStartX, strokeStartY, 5);
+                spawnHeartBurst(strokeStartX, CANVAS_Y + strokeStartY, 5);
             }
+            sendSfx("CLICK");
         }
     }
 }
 
+// ===== Unified Serial Protocol (Buddy Chat + Arcade Controls!) =====
+static Mood parseMoodName(const String& name) {
+    if (name == "HAPPY" || name == "FELIZ" || name == "CARINHO") return MOOD_HAPPY;
+    if (name == "STARRY" || name == "ESTRELAS") return MOOD_STARRY;
+    if (name == "GIGGLE" || name == "RISADA") return MOOD_GIGGLE;
+    if (name == "SURPRISED" || name == "SURPRESO") return MOOD_SURPRISED;
+    if (name == "SHY" || name == "VERGONHA") return MOOD_SHY;
+    if (name == "KISS" || name == "BEIJO") return MOOD_KISS;
+    if (name == "JUMP" || name == "PULO") return MOOD_JUMP;
+    if (name == "WINK" || name == "PISCADA") return MOOD_WINK;
+    if (name == "SLEEP" || name == "SONO") return MOOD_SLEEP;
+    if (name == "DIZZY" || name == "TONTO") return MOOD_DIZZY;
+    return MOOD_HAPPY;
+}
+
+static PcInput handleSerialLine(String cmd, unsigned long now) {
+    PcInput out;
+    cmd.trim();
+    if (cmd.length() == 0) return out;
+
+    markPcAlive(now);
+    lastInteractionMs = now;
+
+    if (cmd == "PING") {
+        Serial.printf("PONG|THEME=%u|ACC=%u|LOVE=%lu|BEST=%lu|MODE=%s\n",
+                      themeIdx, accIdx, (unsigned long)lovePoints,
+                      (unsigned long)bestStarScore, modeNameStr(appMode));
+        return out;
+    }
+    if (cmd == "SYNC") {
+        broadcastCurrentState();
+        return out;
+    }
+    if (cmd == "THINK") {
+        appMode = MODE_BUDDY;
+        speechActive = false;
+        setMood(MOOD_THINKING, 30000);
+        Serial.println("ACK:THINK");
+        broadcastCurrentState();
+        return out;
+    }
+    if (cmd.startsWith("SAY:")) {
+        appMode = MODE_BUDDY;
+        String payload = cmd.substring(4);
+        int sep = payload.indexOf('|');
+        Mood m = MOOD_HAPPY;
+        String text = payload;
+        if (sep >= 0) {
+            String mStr = payload.substring(0, sep);
+            mStr.toUpperCase();
+            m = parseMoodName(mStr);
+            text = payload.substring(sep + 1);
+        }
+        setSpeechText(text);
+        setMood(m, 9000);
+        addLove(2);
+        if (m == MOOD_KISS) spawnParticle(3, 132, CANVAS_Y + 100, 0.5f, -1.5f, C_HOTPINK, 8, 32);
+        else if (m == MOOD_STARRY || m == MOOD_JUMP) spawnSparkleBurst(120, CANVAS_Y + 74, 8, C_GOLD);
+        else spawnHeartBurst(120, CANVAS_Y + 74, 6);
+        Serial.println("ACK:SAY");
+        broadcastCurrentState();
+        return out;
+    }
+    if (cmd.startsWith("THEME:")) {
+        int idx = cmd.substring(6).toInt();
+        if (idx >= 0 && idx < NUM_THEMES) {
+            themeIdx = idx;
+            prefsDirty = true;
+            if (appMode == MODE_BUDDY) {
+                setMood(MOOD_STARRY, 1400);
+                showToast(THEMES[themeIdx].name, 1200);
+                spawnSparkleBurst(120, CANVAS_Y + 95, 8, THEMES[themeIdx].eyeMain);
+            }
+        }
+        Serial.printf("ACK:THEME=%u\n", themeIdx);
+        return out;
+    }
+    if (cmd.startsWith("ACC:")) {
+        int idx = cmd.substring(4).toInt();
+        if (idx >= 0 && idx < ACC_COUNT) {
+            accIdx = idx;
+            prefsDirty = true;
+            appMode = MODE_BUDDY;
+            setMood(MOOD_WINK, 1600);
+            showToast(ACC_NAMES[accIdx], 1400);
+            spawnSparkleBurst(120, CANVAS_Y + 48, 8, THEMES[themeIdx].accent);
+        }
+        Serial.printf("ACK:ACC=%u\n", accIdx);
+        return out;
+    }
+    if (cmd.startsWith("GAME:")) {
+        String g = cmd.substring(5);
+        g.toUpperCase();
+        if (g == "BUDDY" || g == "ROSTO")  enterBuddyFace();
+        else if (g == "MENU")              enterMenu();
+        else if (g == "SNAKE")             launchMenuIndex(0);
+        else if (g == "PAC")               launchMenuIndex(1);
+        else if (g == "GENIUS")            launchMenuIndex(2);
+        else if (g == "STARS" || g == "ESTRELAS") launchMenuIndex(3);
+        else if (g == "VELHA")             launchMenuIndex(4);
+        else if (g == "ORACLE" || g == "ORACULO") launchMenuIndex(5);
+        else if (g == "ABAJUR")            launchMenuIndex(6);
+        else if (g == "RANKING")           launchMenuIndex(7);
+        Serial.printf("ACK:GAME=%s\n", g.c_str());
+        return out;
+    }
+
+    // Keyboard commands
+    if (cmd == "K:U")        out.cmd = KEY_UP;
+    else if (cmd == "K:D")   out.cmd = KEY_DOWN;
+    else if (cmd == "K:L")   out.cmd = KEY_LEFT;
+    else if (cmd == "K:R")   out.cmd = KEY_RIGHT;
+    else if (cmd == "K:OK")  out.cmd = KEY_OK;
+    else if (cmd == "K:P")   out.cmd = KEY_PAUSE;
+    else if (cmd == "K:ESC") out.cmd = KEY_ESC;
+    else if (cmd == "K:1")   out.cmd = KEY_1;
+    else if (cmd == "K:2")   out.cmd = KEY_2;
+    else if (cmd == "K:3")   out.cmd = KEY_3;
+    else if (cmd == "K:4")   out.cmd = KEY_4;
+    else if (cmd == "K:M")   out.cmd = KEY_MODE;
+    else if (cmd == "K:BS")  out.cmd = KEY_BS;
+    else if (cmd.startsWith("K:C:") && cmd.length() >= 5) {
+        char ch = cmd[4];
+        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+        if (ch >= 'A' && ch <= 'Z') { out.cmd = KEY_CHAR; out.ch = ch; }
+    }
+    return out;
+}
+
+static PcInput pollUnifiedSerial(unsigned long now) {
+    PcInput out;
+    while (Serial.available() > 0) {
+        char ch = (char)Serial.read();
+        if (ch == '\n' || ch == '\r') {
+            if (serialLineBuf.length() > 0) {
+                String line = serialLineBuf;
+                serialLineBuf = "";
+                PcInput parsed = handleSerialLine(line, now);
+                if (parsed.cmd != KEY_NONE) return parsed;
+            }
+        } else if (serialLineBuf.length() < 600) {
+            serialLineBuf += ch;
+        }
+    }
+    return out;
+}
+
+// ===== Arduino Setup & Main Loop =====
 void setup() {
     Serial.begin(115200);
-    delay(400);
-    Serial.println("\n=== BUDDY DA MARIA CLARA v4.0 DELUXE ===");
+    delay(350);
+    Serial.println("\n=== BUDDY DA MARIA CLARA v5.0 ARCADE EDITION ===");
 
-    pinMode(PIN_BOOT, INPUT_PULLUP);
-    pinMode(PIN_T_CS, OUTPUT);
-    digitalWrite(PIN_T_CS, HIGH);
+    if (!initHardware()) {
+        Serial.println("ERRO: falha ao alocar framebuffer PSRAM 240x320!");
+        while (1) delay(200);
+    }
+
+    randomSeed((uint32_t)esp_random());
+    initBgStars();
 
     prefs.begin("buddy_mc", false);
-    themeIdx = prefs.getUChar("theme", 0) % NUM_THEMES;
-    accIdx = prefs.getUChar("acc", ACC_CAT_EARS) % ACC_COUNT;
-    lovePoints = prefs.getUInt("love", 1);
+    themeIdx      = prefs.getUChar("theme", 0) % NUM_THEMES;
+    accIdx        = prefs.getUChar("acc", ACC_CAT_EARS) % ACC_COUNT;
+    lovePoints    = prefs.getUInt("love", 1);
     bestStarScore = prefs.getUInt("best", 0);
-    bestMemScore = prefs.getUInt("bestMem", 0);
+    bestMemScore  = prefs.getUInt("bestMem", 0);
 
-    tftSPI.begin(PIN_TFT_SCK, PIN_TFT_MISO, PIN_TFT_MOSI, PIN_TFT_CS);
-    tft.begin(40000000);
-    tft.setRotation(0);
-    tft.cp437(true);
-    tft.fillScreen(C_BLACK);
+    ranking.begin();
 
-    canvas = new GFXcanvas16(SCREEN_W, CANVAS_H);
-    drawCanvas = new GFXcanvas16(SCREEN_W, DRAW_H);
-    if (!canvas || !canvas->getBuffer() || !drawCanvas || !drawCanvas->getBuffer()) {
-        Serial.println("ERRO: falha ao alocar canvas PSRAM!");
-        while (1) delay(100);
-    }
-    canvas->cp437(true);
-    drawCanvas->fillScreen(C_BLACK);
-
-    Serial.printf("READY|V=4.0|PSRAM=%u|THEME=%u|ACC=%u|LOVE=%lu\n",
-                  ESP.getFreePsram() / 1024, themeIdx, accIdx, (unsigned long)lovePoints);
-
-    SPI.begin(PIN_T_CLK, PIN_T_DO, PIN_T_DIN, PIN_T_CS);
-    ts.begin();
-    ts.setRotation(0);
+    Serial.printf("READY|V=5.0|PSRAM=%u|THEME=%u|ACC=%u|LOVE=%lu\n",
+                  (unsigned)(ESP.getFreePsram() / 1024), themeIdx, accIdx, (unsigned long)lovePoints);
 
     lastInteractionMs = millis();
-    setMood(MOOD_WELCOME, 3600);
-    spawnHeartBurst(120, 95, 10);
-
-    drawTopBar();
-    drawDock();
+    setMood(MOOD_WELCOME, 3400);
+    spawnHeartBurst(120, CANVAS_Y + 95, 10);
+    broadcastCurrentState();
 }
 
 void loop() {
@@ -1866,169 +2200,130 @@ void loop() {
 
     unsigned long now = millis();
 
-    // 0. Always listen to PC AI Chat commands!
-    pollSerial();
+    // 1. Poll unified serial (Chat IA + Arcade Keyboard)
+    PcInput pc = pollUnifiedSerial(now);
 
-    // 1. Physical BOOT button -> jump & hearts!
+    // 2. Physical BOOT button (falling edge)
     bool bootLow = (digitalRead(PIN_BOOT) == LOW);
-    if (bootLow && !lastBootLow) {
-        lastInteractionMs = now;
-        speechActive = false;
-        if (appMode != MODE_BUDDY) { appMode = MODE_BUDDY; dockDirty = true; }
-        addLove(2);
-        setMood(MOOD_JUMP, 1500);
-        showToast("Uhuuu!", 1300);
-        spawnHeartBurst(120, 95, 8);
-    }
+    bool bootPressed = (bootLow && !lastBootLow);
     lastBootLow = bootLow;
 
-    // 2. Tic-Tac-Toe Buddy AI turn delay
-    if (appMode == MODE_TICTACTOE && tttBuddyTurn && tttWinner == 0 && now >= tttBuddyThinkMs) {
-        makeBuddyTttMove();
-        tttBuddyTurn = false;
-        tttWinner = checkTttWinner();
-        if (tttWinner == 2) spawnSparkleBurst(120, 110, 8, C_MINT);
+    // 3. Poll touch engine
+    TouchEvent ev = touch.poll(now);
+    if (ev.touching || ev.tapped || pc.cmd != KEY_NONE || bootPressed) {
+        lastInteractionMs = now;
     }
 
-    // 3. Touch handling per mode
-    int tx = 0, ty = 0;
-    bool rawTouch = getScreenTouch(tx, ty);
-    if (rawTouch) {
-        lastRawTouchMs = now;
-        lastInteractionMs = now;
-
-        if (ty >= DOCK_Y - 4) {
-            if (!strokeActive) {
-                int btn = constrain(tx / 60, 0, 3);
-                handleDockButton(btn, now);
-                strokeActive = true;
-                strokeConsumed = true;
+    // 4. Mode-specific update logic
+    if (appMode == MODE_SNAKE) {
+        GameResult res = snakeGame.update(ev, pc, bootPressed, now);
+        if (res == RES_GAME_OVER) enterGameOver(GAME_SNAKE, snakeGame.score, (uint16_t)snakeGame.len);
+        else if (res == RES_EXIT_MENU) enterMenu();
+    } else if (appMode == MODE_PAC) {
+        GameResult res = pacGame.update(ev, pc, bootPressed, now);
+        if (res == RES_GAME_OVER) enterGameOver(GAME_PAC, pacGame.score, (uint16_t)pacGame.stage);
+        else if (res == RES_EXIT_MENU) enterMenu();
+    } else if (appMode == MODE_GENIUS) {
+        GameResult res = geniusGame.update(ev, pc, bootPressed, now);
+        if (res == RES_GAME_OVER) enterGameOver(GAME_GENIUS, geniusGame.score, (uint16_t)geniusGame.maxLevelReached);
+        else if (res == RES_EXIT_MENU) enterMenu();
+    } else if (appMode == MODE_STARS) {
+        updateStarsGame(ev, pc, bootPressed, now);
+    } else if (appMode == MODE_GAMEOVER) {
+        handleGameOver(ev, pc, bootPressed);
+    } else if (appMode == MODE_RANKING) {
+        handleRanking(ev, pc, bootPressed);
+    } else {
+        // Modes with Buddy Top Bar & Bottom Dock (BUDDY, MENU, VELHA, ORACLE, ABAJUR)
+        if (bootPressed) {
+            speechActive = false;
+            if (appMode != MODE_BUDDY) enterBuddyFace();
+            else {
+                addLove(2);
+                setMood(MOOD_JUMP, 1500);
+                showToast("Uhuuu!", 1300);
+                spawnHeartBurst(120, CANVAS_Y + 95, 8);
+                sendSfx("POWER");
             }
-        } else if (ty >= CANVAS_Y && ty < DOCK_Y) {
-            int cy = ty - CANVAS_Y;
+        }
 
-            if (appMode == MODE_MENU) {
-                if (!strokeActive && cy >= 20) {
-                    int col = constrain((tx - 4) / 78, 0, 2);
-                    int row = constrain((cy - 20) / 100, 0, 1);
-                    int idx = row * 3 + col;
-                    if (idx == 0) startStarGame();
-                    else if (idx == 1) startDrawingPad();
-                    else if (idx == 2) startTicTacToe();
-                    else if (idx == 3) startMemoryGame();
-                    else if (idx == 4) startOracle();
-                    else if (idx == 5) startNightLight();
-                    strokeActive = true;
-                    strokeConsumed = true;
-                }
-            } else if (appMode == MODE_GAME_STARS) {
-                for (int i = 0; i < MAX_GAME_ITEMS; i++) {
-                    if (!gameItems[i].active) continue;
-                    float dx = tx - gameItems[i].x;
-                    float dy = cy - gameItems[i].y;
-                    if (dx * dx + dy * dy <= 34.0f * 34.0f) {
-                        int pts = (gameItems[i].kind == 2) ? 3 : 1;
-                        starScore += pts;
-                        if (starScore > (int)bestStarScore) { bestStarScore = starScore; prefsDirty = true; }
-                        if (starScore % 5 == 0) addLove(1);
-                        spawnSparkleBurst(gameItems[i].x, gameItems[i].y, 7, gameItems[i].color);
-                        gameItems[i].active = false;
-                        break;
-                    }
-                }
-            } else if (appMode == MODE_DRAW) {
-                if (cy < DRAW_BAR_H) {
-                    if (!strokeActive) {
-                        int slot = constrain((tx - 4) / 26, 0, 8);
-                        if (slot < 6) { drawTool = slot; drawColorIdx = slot; }
-                        else if (slot == 6) drawTool = 6;
-                        else if (slot == 7) drawTool = 7;
-                        else if (slot == 8) { drawCanvas->fillScreen(C_BLACK); drewAnything = false; }
-                        strokeActive = true;
-                        strokeConsumed = true;
-                    }
-                    drawPrevValid = false;
+        // Dock button tap check
+        if (ev.tapped && ev.tapY >= DOCK_Y - 4) {
+            int btn = constrain(ev.tapX / 60, 0, 3);
+            handleDockButton(btn, now);
+        } else if (appMode == MODE_MENU) {
+            if (pc.cmd == KEY_ESC) { enterBuddyFace(); }
+            else if (pc.cmd == KEY_1) { launchMenuIndex(0); }
+            else if (pc.cmd == KEY_2) { launchMenuIndex(1); }
+            else if (pc.cmd == KEY_3) { launchMenuIndex(2); }
+            else if (pc.cmd == KEY_4) { launchMenuIndex(3); }
+            else if (pc.cmd == KEY_LEFT)  { menuSel = (menuSel % 2 == 0) ? menuSel + 1 : menuSel - 1; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_RIGHT) { menuSel = (menuSel % 2 == 0) ? menuSel + 1 : menuSel - 1; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_UP)    { menuSel = (menuSel + 6) % 8; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_DOWN)  { menuSel = (menuSel + 2) % 8; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_OK)    { launchMenuIndex(menuSel); }
+
+            if (ev.tapped && ev.tapY >= 40 && ev.tapY < DOCK_Y - 4) {
+                int col = constrain((ev.tapX - 6) / 116, 0, 1);
+                int row = constrain((ev.tapY - 41) / 53, 0, 3);
+                launchMenuIndex(row * 2 + col);
+            }
+        } else if (appMode == MODE_VELHA) {
+            if (tttBuddyTurn && tttWinner == 0 && now >= tttBuddyThinkMs) {
+                makeBuddyTttMove();
+                tttBuddyTurn = false;
+                tttWinner = checkTttWinner();
+                if (tttWinner == 2) {
+                    tttWinsBuddy++;
+                    spawnSparkleBurst(120, CANVAS_Y + 110, 8, C_MINT);
+                    sendSfx("DIE");
+                    broadcastCurrentState();
+                } else if (tttWinner == 3) {
+                    sendSfx("PAUSE");
                 } else {
-                    int dy = cy - DRAW_BAR_H;
-                    drewAnything = true;
-                    if (drawTool < 6) {
-                        uint16_t col = DRAW_COLORS[drawTool];
-                        if (drawPrevValid) drawThickLine(*drawCanvas, drawPrevX, drawPrevY, tx, dy, 3, col);
-                        else drawCanvas->fillCircle(tx, dy, 3, col);
-                        drawPrevX = tx; drawPrevY = dy; drawPrevValid = true;
-                    } else if (!strokeActive) {
-                        if (drawTool == 6) drawHeart(*drawCanvas, tx, dy, 10, DRAW_COLORS[drawColorIdx]);
-                        else drawSparkleStar(*drawCanvas, tx, dy, 12, DRAW_COLORS[drawColorIdx]);
-                        strokeActive = true;
-                        strokeConsumed = true;
-                    }
+                    sendSfx("CLICK");
                 }
-            } else if (appMode == MODE_TICTACTOE) {
-                if (!strokeActive) {
-                    strokeActive = true;
-                    strokeConsumed = true;
-                    if (tttWinner != 0) {
-                        startTicTacToe();
-                    } else if (!tttBuddyTurn && tx >= 30 && tx < 210 && cy >= 26 && cy < 206) {
-                        int c = (tx - 30) / 60;
-                        int r = (cy - 26) / 60;
-                        int idx = r * 3 + c;
-                        if (idx >= 0 && idx < 9 && tttBoard[idx] == 0) {
-                            tttBoard[idx] = 1;
-                            tttWinner = checkTttWinner();
-                            if (tttWinner == 1) {
-                                addLove(3);
-                                spawnHeartBurst(120, 110, 10);
-                            } else if (tttWinner == 0) {
-                                tttBuddyTurn = true;
-                                tttBuddyThinkMs = now + 450;
-                            }
-                        }
-                    }
+            }
+            if (pc.cmd == KEY_ESC) enterMenu();
+            else if (tttWinner != 0 && pc.cmd == KEY_OK) startVelhaGame();
+            else if (tttWinner == 0) {
+                if (pc.cmd == KEY_LEFT)  { tttCursor = (tttCursor / 3) * 3 + ((tttCursor % 3 + 2) % 3); sendSfx("CLICK"); }
+                if (pc.cmd == KEY_RIGHT) { tttCursor = (tttCursor / 3) * 3 + ((tttCursor % 3 + 1) % 3); sendSfx("CLICK"); }
+                if (pc.cmd == KEY_UP)    { tttCursor = (tttCursor + 6) % 9; sendSfx("CLICK"); }
+                if (pc.cmd == KEY_DOWN)  { tttCursor = (tttCursor + 3) % 9; sendSfx("CLICK"); }
+                if (pc.cmd == KEY_OK)    { placeVelhaMove(tttCursor, now); }
+            }
+            if (ev.tapped && ev.tapY >= CANVAS_Y && ev.tapY < DOCK_Y) {
+                if (tttWinner != 0) startVelhaGame();
+                else if (ev.tapX >= 30 && ev.tapX < 210 && ev.tapY >= CANVAS_Y + 34 && ev.tapY < CANVAS_Y + 214) {
+                    int col = (ev.tapX - 30) / 60;
+                    int row = (ev.tapY - (CANVAS_Y + 34)) / 60;
+                    tttCursor = row * 3 + col;
+                    placeVelhaMove(tttCursor, now);
                 }
-            } else if (appMode == MODE_MEMORY) {
-                if (!strokeActive) {
-                    strokeActive = true;
-                    strokeConsumed = true;
-                    if (memPhase == 4) {
-                        startMemoryGame();
-                    } else if (memPhase == 2 && cy >= 24) {
-                        int col = (tx < 120) ? 0 : 1;
-                        int row = (cy < 122) ? 0 : 1;
-                        int pad = row * 2 + col;
-                        memLitPad = pad;
-                        memTimerMs = now + 260;
-                        if (pad == memSeq[memInputIdx]) {
-                            memInputIdx++;
-                            spawnSparkleBurst(65 + col * 110, 70 + row * 98, 5, MEM_COLS[pad]);
-                            if (memInputIdx >= memLen) {
-                                if ((uint32_t)memLen > bestMemScore) { bestMemScore = memLen; prefsDirty = true; }
-                                addLove(2);
-                                memPhase = 3;
-                                memTimerMs = now + 700;
-                            }
-                        } else {
-                            memPhase = 4;
-                            memLitPad = -1;
-                        }
-                    }
-                }
-            } else if (appMode == MODE_ORACLE) {
-                if (!strokeActive && oracleState != 1) {
-                    strokeActive = true;
-                    strokeConsumed = true;
-                    oracleState = 1;
-                    oracleUntilMs = now + 1100;
-                    spawnSparkleBurst(120, 96, 6, C_LILAC);
-                }
-            } else if (appMode == MODE_NIGHTLIGHT) {
-                if (!strokeActive) {
-                    strokeActive = true;
-                    strokeConsumed = true;
-                    nightPalette = (nightPalette + 1) % 4;
-                }
-            } else {
-                // MODE_BUDDY face gesture recognizer
+            }
+        } else if (appMode == MODE_ORACLE) {
+            if (pc.cmd == KEY_ESC) enterMenu();
+            else if (pc.cmd == KEY_OK) triggerOracleConsult(now);
+            if (ev.tapped && ev.tapY >= CANVAS_Y && ev.tapY < DOCK_Y) triggerOracleConsult(now);
+        } else if (appMode == MODE_ABAJUR) {
+            if (pc.cmd == KEY_ESC) enterMenu();
+            else if (pc.cmd == KEY_OK || pc.cmd == KEY_RIGHT) { nightPalette = (nightPalette + 1) % 4; sendSfx("CLICK"); }
+            else if (pc.cmd == KEY_LEFT) { nightPalette = (nightPalette + 3) % 4; sendSfx("CLICK"); }
+            if (ev.tapped && ev.tapY >= CANVAS_Y && ev.tapY < DOCK_Y) { nightPalette = (nightPalette + 1) % 4; sendSfx("CLICK"); }
+        } else if (appMode == MODE_BUDDY) {
+            // Keyboard shortcuts from Buddy Face!
+            if (pc.cmd == KEY_OK)    enterMenu();
+            else if (pc.cmd == KEY_1) launchMenuIndex(0);
+            else if (pc.cmd == KEY_2) launchMenuIndex(1);
+            else if (pc.cmd == KEY_3) launchMenuIndex(2);
+            else if (pc.cmd == KEY_4) launchMenuIndex(3);
+
+            // Buddy Face rich gesture recognizer
+            if (ev.touching && ev.y >= CANVAS_Y && ev.y < DOCK_Y - 4) {
+                int tx = ev.x;
+                int cy = ev.y - CANVAS_Y;
+                lastRawTouchMs = now;
                 if (!strokeActive) {
                     strokeActive = true;
                     strokeConsumed = false;
@@ -2067,42 +2362,41 @@ void loop() {
                         strokeConsumed = true;
                         addLove(2);
                         setMood(MOOD_DIZZY, 2600);
-                        showToast("Fiquei tontinho!", 2000);
-                        spawnSparkleBurst(120, 70, 8, C_GOLD);
+                        showToast("Fiquei tontinha!", 2000);
+                        spawnSparkleBurst(120, CANVAS_Y + 70, 8, C_GOLD);
+                        sendSfx("SHRINK");
                     } else if (!strokeConsumed && mood != MOOD_SLEEP && !speechActive &&
                                (now - strokeStartMs) >= 460 && strokeDist < 28) {
                         strokeConsumed = true;
                         addLove(2);
                         setMood(MOOD_SHY, 2200);
                         showToast("Que vergonha! >///<", 1800);
-                        spawnHeartBurst(tx, cy, 5);
+                        spawnHeartBurst(tx, CANVAS_Y + cy, 5);
+                        sendSfx("CLICK");
                     }
                 }
+            } else if (strokeActive && (now - lastRawTouchMs >= 65)) {
+                finishFaceStroke(now);
+                strokeActive = false;
+                strokeConsumed = false;
             }
-        }
-    } else {
-        drawPrevValid = false;
-        if (strokeActive && (now - lastRawTouchMs >= 65)) {
-            if (appMode == MODE_BUDDY) finishFaceStroke(now);
-            strokeActive = false;
-            strokeConsumed = false;
         }
     }
 
-    // 4. Timers
+    // 5. Buddy Background Timers & Persistence
     if (speechActive && now >= speechUntilMs) speechActive = false;
-    if (pressedBtn >= 0 && now >= pressedBtnUntilMs) { pressedBtn = -1; dockDirty = true; }
+    if (pressedBtn >= 0 && now >= pressedBtnUntilMs) pressedBtn = -1;
 
     if (moodUntilMs > 0 && now >= moodUntilMs) {
         moodUntilMs = 0;
-        if (mood == MOOD_EATING) { setMood(MOOD_STARRY, 1600); spawnHeartBurst(120, 100, 6); }
+        if (mood == MOOD_EATING) { setMood(MOOD_STARRY, 1600); spawnHeartBurst(120, CANVAS_Y + 100, 6); }
         else if (mood == MOOD_DIZZY) setMood(MOOD_GIGGLE, 1100);
         else mood = (hunger <= 20) ? MOOD_HUNGRY : MOOD_IDLE;
     }
 
     if (mood == MOOD_EATING && eatStep == 0) {
         foodY += 3.2f;
-        if (foodY >= 146.0f) { eatStep = 1; spawnSparkleBurst(120, 146, 8, C_PINK); }
+        if (foodY >= 146.0f) { eatStep = 1; spawnSparkleBurst(120, CANVAS_Y + 146, 8, C_PINK); }
     }
 
     if (appMode == MODE_BUDDY && mood == MOOD_IDLE && !speechActive && (now - lastInteractionMs > 90000)) {
@@ -2113,14 +2407,13 @@ void loop() {
         lastHungerMs = now;
         if (hunger > 10 && mood != MOOD_SLEEP) {
             hunger -= 2;
-            topBarDirty = true;
             if (hunger <= 20 && mood == MOOD_IDLE) mood = MOOD_HUNGRY;
         }
     }
 
     if (appMode == MODE_BUDDY && mood == MOOD_SLEEP && (now - lastZzzMs >= 1100)) {
         lastZzzMs = now;
-        spawnParticle(2, 185, 78, 0.35f, -1.1f, THEMES[themeIdx].eyeInner, random(4, 8), 42);
+        spawnParticle(2, 185, CANVAS_Y + 78, 0.35f, -1.1f, THEMES[themeIdx].eyeInner, random(4, 8), 42);
     }
 
     if (appMode == MODE_BUDDY && (mood == MOOD_IDLE || mood == MOOD_HUNGRY)) {
@@ -2134,14 +2427,14 @@ void loop() {
                 if (blinkAmount <= 0.0f) { blinkAmount = 0.0f; isBlinking = false; nextBlinkMs = now + random(2400, 5200); }
             }
         }
-        if (!rawTouch && now >= nextGazeMs) {
+        if (!ev.touching && now >= nextGazeMs) {
             nextGazeMs = now + random(1800, 3800);
             int r = random(0, 5);
-            if (r == 0) { targetEyeX = 0; targetEyeY = 0; }
+            if (r == 0)      { targetEyeX = 0; targetEyeY = 0; }
             else if (r == 1) { targetEyeX = -9; targetEyeY = -2; }
             else if (r == 2) { targetEyeX = 9; targetEyeY = -2; }
             else if (r == 3) { targetEyeX = 0; targetEyeY = -7; }
-            else { targetEyeX = random(-7, 8); targetEyeY = 5; }
+            else             { targetEyeX = random(-7, 8); targetEyeY = 5; }
         }
     }
 
@@ -2158,21 +2451,20 @@ void loop() {
         prefs.putUInt("bestMem", bestMemScore);
     }
 
-    // 5. Render Frame (~30 FPS smooth!)
+    // 6. Render Smooth ~33 FPS Full-Screen PSRAM Framebuffer
     if (now - lastFrameMs >= 30) {
         lastFrameMs = now;
-        if (topBarDirty) drawTopBar();
-        if (dockDirty) drawDock();
-
-        if (appMode == MODE_BUDDY) renderBuddyFrame(now);
-        else if (appMode == MODE_MENU) renderMenuFrame();
-        else if (appMode == MODE_GAME_STARS) renderStarGameFrame(now);
-        else if (appMode == MODE_DRAW) renderDrawFrame();
-        else if (appMode == MODE_TICTACTOE) renderTttFrame();
-        else if (appMode == MODE_MEMORY) renderMemoryFrame(now);
-        else if (appMode == MODE_ORACLE) renderOracleFrame(now);
-        else if (appMode == MODE_NIGHTLIGHT) renderNightLightFrame(now);
-
-        updateRgbLed(now);
+        if (appMode == MODE_BUDDY)         { renderBuddyFrame(*fb, now); updateBuddyRgbLed(now); }
+        else if (appMode == MODE_MENU)     { renderMenuFrame(*fb, now);  updateBuddyRgbLed(now); }
+        else if (appMode == MODE_SNAKE)    { snakeGame.render(*fb, now); }
+        else if (appMode == MODE_PAC)      { pacGame.render(*fb, now); }
+        else if (appMode == MODE_GENIUS)   { geniusGame.render(*fb, now); }
+        else if (appMode == MODE_STARS)    { renderStarsFrame(*fb, now); }
+        else if (appMode == MODE_VELHA)    { renderVelhaFrame(*fb, now); }
+        else if (appMode == MODE_ORACLE)   { renderOracleFrame(*fb, now); }
+        else if (appMode == MODE_ABAJUR)   { renderAbajurFrame(*fb, now); }
+        else if (appMode == MODE_GAMEOVER) { renderGameOver(*fb, now); }
+        else if (appMode == MODE_RANKING)  { renderRanking(*fb, now); }
+        presentFull();
     }
 }
